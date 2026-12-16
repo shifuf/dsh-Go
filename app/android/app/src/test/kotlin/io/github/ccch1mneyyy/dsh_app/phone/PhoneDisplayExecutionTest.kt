@@ -28,7 +28,7 @@ class PhoneDisplayExecutionTest {
         override fun open(target: PhoneAppIdentity): ActionResult = error("unused")
     }
 
-    private fun core(task: PhoneTasks): PhoneCore {
+    private fun core(task: PhoneTasks, preferBackground: Boolean = false): PhoneCore {
         val env = object : PhoneEnv {
             override fun enabled() = true
             override fun policies() = PhonePolicies()
@@ -45,6 +45,7 @@ class PhoneDisplayExecutionTest {
             }
             override fun driver(screen: PhoneScreen): PhoneDriver { beforeDriver(); return this@PhoneDisplayExecutionTest.driver }
             override fun a11yState() = A11yState.CONNECTED
+            override fun preferBackground() = preferBackground
             override fun backgroundUnavailable() = "unused"
             override fun system(): SystemApi = error("unused")
             override fun zone() = ZoneId.of("UTC")
@@ -57,6 +58,29 @@ class PhoneDisplayExecutionTest {
     }
 
     @After fun close() { cores.forEach { it.worker.shutdown() } }
+
+    @Test fun dndRoutesActionsToVirtualDisplayAndRefusesMainScreen() {
+        val task = PhoneTasks()
+        val core = core(task, preferBackground = true)
+        val owner = (task.begin() as PhoneTasks.Begin.Go).owner
+        fun screens(args: Map<String, Any?>) = (core.prepareCall("screen", args, owner) as Either.Right).value.screens
+        assertEquals(PhoneScreen.BACKGROUND, core.lastObservedScreen())
+        assertEquals(listOf(PhoneScreen.BACKGROUND), screens(emptyMap()))
+        val background = listOf(PhoneScreen.BACKGROUND)
+        val steps = listOf(mapOf("do" to "read"))
+        fun routes(name: String, args: Map<String, Any?>) = (core.prepareCall(name, args, owner) as Either.Right).value.screens
+        assertEquals(background, routes("key", mapOf("key" to "back")))
+        assertEquals(background, routes("tap", mapOf("text" to "ok")))
+        assertEquals(background, routes("run", mapOf("steps" to steps)))
+        assertTrue(core.prepareCall("screen", mapOf("background" to false), owner) is Either.Left)
+        assertTrue(core.prepareCall("run", mapOf("screen" to "main", "steps" to steps), owner) is Either.Left)
+        assertTrue(core.prepareCall("open", mapOf("app" to "fixture", "background" to false), owner) is Either.Left)
+        assertTrue(core.prepareCall("key", mapOf("key" to "back", "screen" to "s1"), owner) is Either.Left)
+        assertTrue(core.prepareCall("intent", mapOf("kind" to "settings"), owner) is Either.Left)
+        assertTrue(core.call("screen", mapOf("background" to false)).isError)
+        assertEquals(0, reads)
+        assertTrue(core.prepareCall("open", mapOf("url" to "https://example.org"), owner) is Either.Left)
+    }
 
     @Test fun queuedStatusCannotReviveAfterAnotherActiveTaskSelection() {
         val a = PhoneTasks(); val b = PhoneTasks()

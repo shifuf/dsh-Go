@@ -783,6 +783,8 @@ class PrivilegedDisplayCore internal constructor(
         if (initial) response?.putBoolean(Proto.INITIAL_COUNTER_MATCHED, tree.complete && evidence.counterMatched)
         else if (tree.complete) response?.putBoolean(Proto.COUNTER_MATCHED, evidence.counterMatched)
         if (!tree.complete) throw Fault("targetUnavailable")
+        // During entry Android may still report translated bounds for the correct window.
+        if (initial && evidence.targetMatched && button != null && !usable) throw Fault("targetUnavailable")
         if (!matched) throw Fault("targetChanged")
         if (!evidence.counterMatched) throw Fault("targetReadbackMismatch")
         return TargetSnapshot(run, checkNotNull(tree.targetWindowId), tree.elements.indexOf(button) + 1, checkNotNull(button))

@@ -224,6 +224,18 @@ class PhoneController extends Notifier<PhoneState> {
 
   Future<bool> openAccessibilitySettings() => _channel.openAccessibilitySettings();
 
+  Future<bool> _saveShell(Future<bool> operation) async {
+    final ok = await operation;
+    if (ok && ref.mounted) await refreshStatus();
+    return ok;
+  }
+
+  Future<bool> setShellMode(String mode) => _saveShell(_channel.setShellMode(mode));
+
+  Future<bool> setAllowedCommands(List<String> commands) => _saveShell(_channel.setAllowedCommands(commands));
+
+  Future<bool> setSdcardAllowed(bool on) => _saveShell(_channel.setSdcardAllowed(on));
+
   Future<PhoneResult> grantSecureSettings() => _thenRefresh(_channel.grantSecureSettings());
 
   Future<bool> openAppDetails() => _channel.openAppDetails();

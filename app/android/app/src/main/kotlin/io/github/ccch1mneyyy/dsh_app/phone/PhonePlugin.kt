@@ -361,11 +361,27 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
                     async(result) { control.background.preparePhoneEnable() && control.setEnabled(true) }
                 } else {
                     dispatchPhoneDisable(controlIo, io, { control.setEnabled(false) }, {
-                        control.background.setBackgroundMode("off")["ok"] == true
+                        control.background.setBackgroundMode("off", disablingPhone = true)["ok"] == true
                     }) { complete(result, it) }
                 }
             }
             "openAccessibilitySettings" -> result.success(startActivity(control.accessibilitySettingsIntent()))
+            "setShellMode" -> {
+                val mode = ShellMode.of(call.argument<String>("mode"))
+                control.setShellMode(mode)
+                result.success(true)
+            }
+            "setAllowedCommands" -> {
+                val list = call.argument<List<String>>("commands").orEmpty()
+                    .filter { name -> ShellCommands.CATALOG.any { it["name"] == name } }
+                    .toSet()
+                control.setAllowedCommands(list)
+                result.success(true)
+            }
+            "setSdcardAllowed" -> {
+                control.setSdcardAllowed(call.argument<Boolean>("on") ?: false)
+                result.success(true)
+            }
             "openAppDetails" -> result.success(startActivity(control.appDetailsIntent()))
             "testScreen" -> async(result) { control.testScreen() }
             "setBackgroundMode" -> {
@@ -377,7 +393,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
                     controlIo.execute { control.background.saveKeep(cleared) }
                 }
                 if (mode != "root") control.background.cancelRootSelection()
-                async(result) { if (live()) control.background.setBackgroundMode(mode, live) else cancelledSelection() }
+                async(result) { if (live()) control.background.setBackgroundMode(mode, mayStart = live) else cancelledSelection() }
             }
             "requestShizukuPermission" -> {
                 val live = stillWanted(privilegedActions.snapshot())

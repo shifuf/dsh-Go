@@ -66,12 +66,38 @@ class PhoneToolSchemaTest {
 
     @After fun close() = core.worker.shutdown()
 
+    @Test fun rootShellRequiresOptInAndAppliesAdvancedRules() {
+        assertTrue(core.call("shell", mapOf("command" to "id")).isError)
+        val allowed = setOf("id", "cat", "ls", "sh", "rm")
+        assertEquals(ShellVerdict.Allow, ShellGuard.judge(ShellMode.SAFE, "id", allowed))
+        for (command in listOf("pwd", "ls /system/", "ls /data/data/com.tencent.mm/", "sh script.sh",
+            "rm /sdcard/DCIM/photo.jpg", "ls /data/user/0/unknown.app/")) {
+            assertTrue(command, ShellGuard.judge(ShellMode.SAFE, command, allowed) is ShellVerdict.Deny)
+        }
+        assertEquals(ShellVerdict.Allow, ShellGuard.judge(ShellMode.FULL, "pwd", emptySet()))
+    }
+
+    @Test fun advancedModeLocksPackageManagementEvenWhenPmIsSelected() {
+        val verdict = ShellGuard.judge(ShellMode.SAFE, "pm install /data/local/tmp/app.apk", setOf("pm"))
+        assertTrue(verdict is ShellVerdict.Deny && verdict.reason.contains("包管理"))
+    }
+
+    @Test fun rootShellReportsExitStatusAndTimeoutToTheCaller() {
+        val failed = RootShell.commandResult("id", "denied", 1, 1000L)
+        assertTrue(failed.error && failed.text.contains("denied") && failed.text.contains("退出码 1"))
+        assertEquals("failed", failed.decision)
+        val timeout = RootShell.commandResult("id", "", null, 1000L)
+        assertTrue(timeout.error)
+        assertEquals("timeout", timeout.decision)
+        assertEquals(RootShell.Result("ok", summary = "id"), RootShell.commandResult("id", "ok", 0, 1000L))
+    }
+
     @Test fun sdkSchemaKeepsIntegerFieldsAndMovesBoundsIntoDescriptions() {
         val server = McpServer(PhoneToolCatalog.listJson(), { _, _, _ -> error("tools/list must not dispatch a tool") })
         val json = checkNotNull(server.handle(Json.write(mapOf("jsonrpc" to "2.0", "id" to 1, "method" to "tools/list"))))
         val listed = ((Json.parse(json) as Map<*, *>)["result"] as Map<*, *>)["tools"] as List<*>
         assertEquals(PhoneToolCatalog.listJson(), listed)
-        assertEquals(listOf("android_shell", "apps", "open", "intent", "notify", "clipboard", "screen", "collect", "tap", "type", "scroll", "key", "tap_xy", "handoff", "diagnostics", "calendar_list", "run", "task"),
+        assertEquals(listOf("android_shell", "apps", "open", "intent", "notify", "clipboard", "screen", "collect", "tap", "type", "scroll", "key", "tap_xy", "handoff", "diagnostics", "shell", "calendar_list", "run", "task"),
             listed.map { (it as Map<*, *>)["name"] })
         for (tool in listed) {
             val schema = (tool as Map<*, *>)["inputSchema"] as Map<*, *>
@@ -79,7 +105,7 @@ class PhoneToolSchemaTest {
         }
         assertFalse(json.contains("\"minimum\""))
         assertFalse(json.contains("\"maximum\""))
-        assertEquals(17, PhoneToolCatalog.tools.size)
+        assertEquals(18, PhoneToolCatalog.tools.size)
         val tap = PhoneToolCatalog.tools.single { it.name == PhoneToolCatalog.TAP_XY }
         assertEquals(listOf("observation", "x", "y"), tap.required)
         assertEquals(listOf("observation", "x", "y", "action", "x2", "y2", "duration_ms"), tap.properties.keys.toList())

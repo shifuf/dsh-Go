@@ -470,9 +470,17 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         PhoneRegistry.promptGate = prompts
         PhoneRegistry.controlListener = this
         PhoneRegistry.unlocks = { policies().unlocks }
+        // 进阶模式要判「这个包是不是系统应用」：注入了 PackageManager 才会放行普通 App 的私有数据；
+        // 不注入时 ShellGuard 一律按系统应用处理（fail-closed，App 私有数据全不放行）。
+        ShellGuard.setPackageManager(app.packageManager)
         // Never enter registry from a BackgroundControl callback's ownership monitor.
         background.onStatusChanged = { ticker.execute { sessions.backgroundCapacityChanged() } }
-        background.onPreviewChanged = { main.post { preview.refresh() } }
+        background.onPreviewChanged = {
+            main.post {
+                preview.refresh()
+                (PhoneRegistry.overlayGate as? io.github.ccch1mneyyy.dsh_app.phone.a11y.ControlOverlay)?.onPreviewTargetChanged()
+            }
+        }
         background.localOcrAllowed = { target ->
             isEnabled() && !isLocked() && target.packageName != app.packageName &&
                 target.packageName !in policies().denyPackages
@@ -1148,6 +1156,12 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
             "background" to backgroundStatus(),
             "a11yKeeper" to keeperStatus(),
             "task" to tasks.snapshot().toMap(),
+            "shell" to linkedMapOf(
+                "mode" to shellMode().key,
+                "allowed" to allowedCommands().sorted(),
+                "sdcardAllowed" to sdcardAllowed(),
+                "commands" to ShellCommands.CATALOG,
+            ),
             "taskInterruption" to taskJournal.status(),
             "taskProtocol" to 1,
             "callerCapability" to sessions.callerCapability(),
@@ -1412,10 +1426,12 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         else -> A11yState.DISABLED
     }
 
+    override fun preferBackground() = background.selected
+
     override fun backgroundUnavailable(): String {
         val reason = (backgroundStatus()["reason"] as? String)?.let { "（$it）" } ?: ""
         // l10n:keep agent stop reason
-        return "不打扰模式（后台屏）用不了$reason。只能在主屏操作；要用后台屏请用户到 设置 → 手机操控 → 不打扰模式 开通。"
+        return "不打扰模式（后台屏）用不了$reason。请勿改用主屏重试。请用户到 设置 → 手机操控 → 不打扰模式 开通。"
     }
 
     override fun system(): SystemApi = system
@@ -1445,11 +1461,55 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         )
     }
 
+    // ── 终端权限（三档） ────────────────────────────────────────────────────────
+
+    override fun shellMode(): ShellMode = ShellMode.of(prefs.getString(K_SHELL_MODE, null))
+
+    override fun allowedCommands(): Set<String> {
+        val safe = shellMode() == ShellMode.SAFE
+        val key = if (safe) K_SAFE_CMDS else K_FULL_CMDS
+        val def = if (safe) ShellCommands.SAFE_DEFAULT else ShellCommands.DEFAULT_ALLOWED
+        // 命令清单改版之后（比如 cmd 从默认开改成默认关），旧 prefs 里存的还是上一版的默认值，
+        // 用户在 UI 里既看不到也关不掉。版本对不上就把两档都退回当前默认，并记下新版本。
+        if (prefs.getInt(K_CMDS_REV, 0) != ShellCommands.CMDS_REV) {
+            prefs.edit()
+                .putInt(K_CMDS_REV, ShellCommands.CMDS_REV)
+                .putStringSet(K_SAFE_CMDS, ShellCommands.SAFE_DEFAULT)
+                .putStringSet(K_FULL_CMDS, ShellCommands.DEFAULT_ALLOWED)
+                .apply()
+            return def
+        }
+        return prefs.getStringSet(key, null) ?: def
+    }
+
+    override fun cacheDir(): File? = app.cacheDir
+
+    override fun sdcardAllowed(): Boolean =
+        shellMode() == ShellMode.FULL || prefs.getBoolean(K_SDCARD, false)
+
+    fun setSdcardAllowed(on: Boolean) {
+        prefs.edit().putBoolean(K_SDCARD, on).apply()
+    }
+
+    fun setShellMode(mode: ShellMode) {
+        prefs.edit().putString(K_SHELL_MODE, mode.key).apply()
+    }
+
+    fun setAllowedCommands(cmds: Set<String>) {
+        val key = if (shellMode() == ShellMode.SAFE) K_SAFE_CMDS else K_FULL_CMDS
+        prefs.edit().putStringSet(key, cmds).apply()
+    }
+
     companion object {
         private const val OPERATOR_MODEL_KEY = "flutter.phone_operator_model"
         const val SERVER_VERSION = "1"
         private const val PREFS = "dsh_phone"
         private const val K_ENABLED = "enabled"
+        private const val K_SHELL_MODE = "shell_mode"
+        private const val K_SAFE_CMDS = "shell_safe_allowed"
+        private const val K_FULL_CMDS = "shell_full_allowed"
+        private const val K_CMDS_REV = "shell_cmds_rev"
+        private const val K_SDCARD = "shell_sdcard_allowed"
         private const val K_LEARN_SKILLS = "learnPhoneSkills"
         private const val K_SKILL_PROMPT = "skillSavePrompt"
 

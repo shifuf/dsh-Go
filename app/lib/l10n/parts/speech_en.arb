@@ -2,7 +2,7 @@
   "speechReadAloud": "Read aloud",
   "speechReadAloudStop": "Stop reading",
   "speechReadSection": "Read aloud",
-  "speechReadFooter": "Used by the read-aloud key under replies, the companion room and voice calls.",
+  "speechReadFooter": "Used for reading replies aloud and in the companion room.",
   "speechVoiceTitle": "Reading voice",
   "speechVoiceHello": "Hello, this is the reading voice.",
   "speechVoiceDeepseek": "DeepSeek",
@@ -56,7 +56,7 @@
   "speechLiveSection": "Live captions",
   "speechLiveName": "Streaming recognizer",
   "speechLiveSystemName": "System recognizer (Mandarin)",
-  "speechLiveSystemReadyNote": "Provided by HarmonyOS, no model to download; calls use it automatically",
+  "speechLiveSystemReadyNote": "Provided by HarmonyOS, no model to download",
   "speechLiveSystemBusy": "In use",
   "speechLiveSystemBusyNote": "Voice input or another recognition is using it; tap Retry when it is done",
   "speechLiveSystemFailedNote": "System recognition isn't available on this phone now: {reason}",
@@ -76,7 +76,7 @@
       }
     }
   },
-  "speechLiveReadyNote": "Using {mb}. Calls use it automatically",
+  "speechLiveReadyNote": "Using {mb}",
   "@speechLiveReadyNote": {
     "placeholders": {
       "mb": {
@@ -85,10 +85,10 @@
     }
   },
   "speechLiveBlocked": "Off",
-  "speechLiveBlockedNote": "Live captions crashed on this phone and were turned off (calls still work). Delete and redownload to retry.",
+  "speechLiveBlockedNote": "Live captions crashed on this phone and were turned off. Delete and redownload to retry.",
   "speechLiveFooter": "Live captions and barge-in run on-device.\n\nText sent to AI still uses the recognizer above (cloud uploads audio).",
   "speechLiveDeleteTitle": "Delete the streaming recognizer?",
-  "speechLiveDeleteBody": "Calls will stop showing live captions. You can download it again any time.",
+  "speechLiveDeleteBody": "This turns off live captions. You can download it again any time.",
   "speechCallStarting": "Connecting",
   "speechCallListening": "Listening",
   "speechCallHearing": "You're speaking",

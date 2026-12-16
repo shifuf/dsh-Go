@@ -13,6 +13,24 @@ class TargetStateTest {
     private fun empty(state: TargetState, task: Int = 12, marker: String = TargetContract.identifier(run)) =
         state.observeTask(state.taskReadStamp(), task, TargetContract.ACTIVITY_CLASS, marker, 7, false, 0, true)
 
+    @Test fun removedTaskRequiresTheOriginalWindowTeardownAndAFreshSnapshot() {
+        val state = started()
+        val activity = Any()
+        assertTrue(state.register(activity, 7, 12))
+        state.seal()
+        state.destroyed(activity, true, false)
+        val early = state.taskReadStamp()
+        state.taskRemoved(early)
+        assertFalse(state.facts().closed)
+        state.teardownCompleted(activity)
+        state.taskRemoved(early)
+        assertFalse(state.facts().closed)
+        assertTrue(state.ownsTaskId(12))
+        assertFalse(state.ownsTaskId(13))
+        state.taskRemoved(state.taskReadStamp())
+        assertTrue(state.facts().closed)
+    }
+
     @Test fun queuedCancellationWaitsForOriginalLaunchJobToReturn() {
         val state = TargetState(run)
         assertTrue(state.schedule(7))

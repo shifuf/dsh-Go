@@ -3,9 +3,46 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
-import '../../phone/phone_channel.dart';
+import '../../state/phone_state.dart';
+import '../common/app_dialog.dart';
+
+extension PreviewTasks on PhoneStatus {
+  bool canPreview(int taskId, {String? sessionId}) =>
+      ready &&
+      background.previewEnabled &&
+      previewTasks.any((task) => task.id == taskId && (sessionId == null || (task.sessionId ?? task.ownerSessionId) == sessionId));
+
+  bool get hasSlotMetadata =>
+      background.parallelism != null ||
+      task.backgroundSlot != null ||
+      tasks.any((candidate) => candidate.backgroundSlot != null);
+
+  Iterable<PhoneTaskStatus> get previewTasks {
+    final modern = hasSlotMetadata;
+    return (modern ? tasks : [task]).where(
+      (candidate) => candidate.active && (candidate.id ?? 0) > 0 && (!modern || candidate.backgroundSlot == true),
+    );
+  }
+}
+
+Future<void> showPhonePreview(BuildContext context, int taskId, {String? sessionId}) async {
+  if (ModalRoute.of(context)?.isCurrent == false) return;
+  bool available(PhoneStatus status) => status.canPreview(taskId, sessionId: sessionId);
+  if (!available(ProviderScope.containerOf(context, listen: false).read(phoneProvider).status)) return;
+  await showAppDialog<void>(
+    context: context,
+    builder: (_) => Consumer(
+      builder: (_, ref, _) => PhoneBackgroundPreviewDialog(
+        channel: ref.read(phoneChannelProvider),
+        taskId: taskId,
+        enabled: ref.watch(phoneProvider.select((s) => available(s.status))),
+      ),
+    ),
+  );
+}
 
 /// A fixed, visible dialog surface. It owns decoded images, bypassing ImageCache.
 class PhoneBackgroundPreviewDialog extends StatefulWidget {
@@ -184,14 +221,20 @@ class _PhoneBackgroundPreviewDialogState extends State<PhoneBackgroundPreviewDia
       content: SizedBox(
         width: 320,
         height: MediaQuery.sizeOf(context).height * 0.5,
-        child: _image != null
-            ? IgnorePointer(child: RawImage(image: _image, fit: BoxFit.contain, filterQuality: FilterQuality.low))
-            : Center(child: Text(switch (_state) {
-                'off' => l10n.phonePreviewOff,
-                'inUse' => l10n.phonePreviewInUse,
-                'unavailable' || 'protected' => l10n.phonePreviewUnavailable,
-                _ => l10n.phonePreviewWaiting,
-              }, textAlign: TextAlign.center)),
+        child: !widget.enabled
+            ? Center(child: Text(l10n.phonePreviewOff, textAlign: TextAlign.center))
+            : _image != null
+            ? IgnorePointer(
+                child: RawImage(image: _image, fit: BoxFit.contain, filterQuality: FilterQuality.low),
+              )
+            : Center(
+                child: Text(switch (_state) {
+                  'off' => l10n.phonePreviewOff,
+                  'inUse' => l10n.phonePreviewInUse,
+                  'unavailable' || 'protected' => l10n.phonePreviewUnavailable,
+                  _ => l10n.phonePreviewWaiting,
+                }, textAlign: TextAlign.center),
+              ),
       ),
       actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(l10n.commonClose))],
     );

@@ -296,7 +296,7 @@ class PhoneTrace(
         const val MAX_WAITS = 2000
         const val MAX_STEPS_PER_TASK = 2000
         private val TOOLS = setOf("apps", "open", "intent", "calendar_list", "notify", "clipboard", "screen", "collect",
-            "tap", "type", "scroll", "key", "tap_xy", "handoff", "android_shell", "diagnostics", "replay", "run", "task")
+            "tap", "type", "scroll", "key", "tap_xy", "handoff", "android_shell", "shell", "diagnostics", "replay", "run", "task")
         /** Native producer metadata only; model-facing text and selectors are never parsed. */
         private fun readSteps(result: PhonePlanResult?, limit: Int): List<Map<String, Any?>> =
             result?.steps?.take(limit)?.map { step -> linkedMapOf(

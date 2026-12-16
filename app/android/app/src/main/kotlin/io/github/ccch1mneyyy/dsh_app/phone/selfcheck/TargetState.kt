@@ -105,7 +105,7 @@ internal class TargetState(val targetRun: String, val profile: TargetContract.Pr
     /** Values come from the actual AppTask's TaskInfo; identity is checked again, not pre-approved. */
     fun observeTask(
         readStamp: Any?,
-        actualTaskId: Int, componentClass: String?, identifier: String?, displayId: Int,
+        actualTaskId: Int, componentClass: String?, identifier: String?, displayId: Int?,
         running: Boolean, activities: Int, topAbsent: Boolean,
     ): Boolean = synchronized(lock) {
         val matches = (taskId == null || actualTaskId == taskId) && componentClass == TargetContract.ACTIVITY_CLASS &&
@@ -117,6 +117,12 @@ internal class TargetState(val targetRun: String, val profile: TargetContract.Pr
             !running && activities == 0 && topAbsent
         lock.notifyAll()
         true
+    }
+
+    fun ownsTaskId(id: Int): Boolean = synchronized(lock) { taskId == id }
+
+    fun taskRemoved(readStamp: Any?) = synchronized(lock) {
+        if (sealed && taskId != null && readStamp != null && readStamp === destroyedStamp) taskEmpty = true
     }
 
     fun facts(): Facts = synchronized(lock) {

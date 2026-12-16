@@ -88,7 +88,6 @@ class _PhoneDndPageState extends ConsumerState<PhoneDndPage> {
   /// the one in use unfolds while it isn't ready), off for none.
   PhonePrivilegedMode? _open;
   bool _busy = false;
-  bool _previewOpen = false;
   String? _error;
   late final AppLifecycleListener _lifecycle;
 
@@ -197,50 +196,13 @@ class _PhoneDndPageState extends ConsumerState<PhoneDndPage> {
     await _run(() => _phone.adbConnect(port: port), done: l10n.phoneDndConnected);
   }
 
-  bool _hasSlotMetadata(PhoneStatus status) =>
-      status.background.parallelism != null ||
-      status.task.backgroundSlot != null ||
-      status.tasks.any((task) => task.backgroundSlot != null);
-
-  Iterable<PhoneTaskStatus> _previewTasks(PhoneStatus status) {
-    final modern = _hasSlotMetadata(status);
-    return (modern ? status.tasks : [status.task]).where(
-      (task) => task.active && task.id != null && task.id! > 0 && (!modern || task.backgroundSlot == true),
-    );
-  }
-
-  Future<void> _showPreview(int taskId) async {
-    final status = ref.read(phoneProvider).status;
-    if (_previewOpen ||
-        !status.ready ||
-        !status.background.previewEnabled ||
-        !_previewTasks(status).any((task) => task.id == taskId)) {
-      return;
-    }
-    _previewOpen = true;
-    try {
-      await showAppDialog<void>(
-        context: context,
-        builder: (_) => Consumer(
-          builder: (_, ref, _) => PhoneBackgroundPreviewDialog(
-            channel: ref.read(phoneChannelProvider),
-            taskId: taskId,
-            enabled: ref.watch(phoneProvider.select((s) => s.status.ready)),
-          ),
-        ),
-      );
-    } finally {
-      _previewOpen = false;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final status = ref.watch(phoneProvider.select((s) => s.status));
     final bg = status.background;
-    final hasSlotMetadata = _hasSlotMetadata(status);
-    final previewTasks = _previewTasks(status);
+    final hasSlotMetadata = status.hasSlotMetadata;
+    final previewTasks = status.previewTasks;
     final using = bg.effectiveMode;
     final waiting = using == PhonePrivilegedMode.root && bg.root.starting;
     final open = _open ?? (bg.effectiveReady ? PhonePrivilegedMode.off : using);
@@ -306,7 +268,7 @@ class _PhoneDndPageState extends ConsumerState<PhoneDndPage> {
                     leading: const SizedBox(),
                     title: !hasSlotMetadata ? l10n.phonePreviewOpen : l10n.phonePreviewTask(candidate.id!.toString()),
                     subtitle: candidate.app,
-                    onTap: _ready ? () => unawaited(_showPreview(candidate.id!)) : null,
+                    onTap: _ready ? () => unawaited(showPhonePreview(context, candidate.id!)) : null,
                   ),
             ],
           ],

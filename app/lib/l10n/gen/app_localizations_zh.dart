@@ -15290,6 +15290,9 @@ class L10nZh extends L10n {
   String get phoneControlSubtitle => '看屏幕、帮你点按，随时可以停';
 
   @override
+  String get phoneMonitorActive => 'AI 正在操作手机';
+
+  @override
   String get phoneControlWorking => '正在操作手机';
 
   @override
@@ -19614,8 +19617,43 @@ class L10nZh extends L10n {
   String get pullRequestSignInTitle => '登录 GitHub 查看 PR';
 
   @override
+  String get githubProjects => 'GitHub 项目';
+
+  @override
+  String get githubProjectsLead => '登录后可浏览和克隆你有权访问的公开、私有仓库。项目保存在本机 ~/workspace/github 下。';
+
+  @override
+  String get githubClone => '克隆到工作区';
+
+  @override
+  String get githubCloning => '正在克隆';
+
+  @override
+  String get githubExists => '目录已存在，请从工作区添加已有目录。';
+
+  @override
+  String get githubCloneFailed => '克隆失败，请检查网络和仓库权限。';
+
+  @override
+  String githubAddFailed(String path) {
+    return '已克隆到 $path，可从工作区添加该目录。';
+  }
+
+  @override
+  String get githubEmpty => '没有可访问的仓库';
+
+  @override
+  String get githubMore => '更多项目';
+
+  @override
+  String get githubPrivate => '私有';
+
+  @override
+  String get githubPublic => '公开';
+
+  @override
   String get pullRequestSignInLead =>
-      '登录后能看私有仓库的 PR 和 CI。GitHub 的 repo 权限也包括写入，App 只用它读 PR、检查和评审；令牌只存在这台设备上，只发给 api.github.com。不用了可以在 GitHub 的「Settings › Applications」里撤销。';
+      'GitHub 的 repo 授权包含写入权限。本应用用它读取仓库、PR 和检查结果，并在你选择项目时克隆到本机。凭据通过本机安全存储保管，仅用于访问 GitHub。';
 
   @override
   String get readListUpdating => '更新中 · 上次结果';
@@ -21835,7 +21873,7 @@ class L10nZh extends L10n {
   String get searchKwPerformance => '省电,流畅,卡顿,发热,轻量,完整';
 
   @override
-  String get searchKwVoice => '语音识别,麦克风,听写,说话,语音,朗读,语音通话,打电话,TTS,声音';
+  String get searchKwVoice => '语音识别,麦克风,听写,说话,语音,朗读,TTS,声音';
 
   @override
   String get searchKwVoiceReading => '朗读,朗读的声音,TTS,音色,海星,暗潮,声音';
@@ -24063,7 +24101,7 @@ class L10nZh extends L10n {
   String get speechReadSection => '朗读';
 
   @override
-  String get speechReadFooter => '回复下方的朗读键、伙伴小屋和语音通话都用这个声音。';
+  String get speechReadFooter => '回复朗读和伙伴小屋都用这个声音。';
 
   @override
   String get speechVoiceTitle => '朗读的声音';
@@ -24206,7 +24244,7 @@ class L10nZh extends L10n {
   String get speechLiveSystemName => '系统识别（普通话）';
 
   @override
-  String get speechLiveSystemReadyNote => '由鸿蒙系统提供，不用下载模型，通话时自动使用';
+  String get speechLiveSystemReadyNote => '由鸿蒙系统提供，不用下载模型';
 
   @override
   String get speechLiveSystemBusy => '使用中';
@@ -24224,19 +24262,19 @@ class L10nZh extends L10n {
 
   @override
   String speechLiveAbsentNote(String mb) {
-    return '下载后支持通话边说边出字、插话打断更灵敏。约 $mb，纯本地运行';
+    return '下载后支持边说边出字。约 $mb，纯本地运行';
   }
 
   @override
   String speechLiveReadyNote(String mb) {
-    return '已占用 $mb，通话时自动使用';
+    return '已占用 $mb';
   }
 
   @override
   String get speechLiveBlocked => '已停用';
 
   @override
-  String get speechLiveBlockedNote => '在本机运行时异常，实时字幕已停用（不影响通话）。可删除后重新下载再试。';
+  String get speechLiveBlockedNote => '在本机运行时异常，实时字幕已停用。可删除后重新下载再试。';
 
   @override
   String get speechLiveFooter => '实时字幕和插话判断均在本地完成。\n\n发给 AI 的文字仍用上方所选方式，选云端时会上传录音。';
@@ -24245,7 +24283,7 @@ class L10nZh extends L10n {
   String get speechLiveDeleteTitle => '删除流式识别模型？';
 
   @override
-  String get speechLiveDeleteBody => '删除后通话不再显示实时字幕，随时可以重新下载。';
+  String get speechLiveDeleteBody => '删除后将停用实时字幕，随时可以重新下载。';
 
   @override
   String get speechCallStarting => '正在接通';

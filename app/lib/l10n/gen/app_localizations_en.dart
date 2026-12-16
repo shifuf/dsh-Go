@@ -16074,6 +16074,9 @@ class L10nEn extends L10n {
   String get phoneControlSubtitle => 'Reads the screen and taps for you. Stop anytime.';
 
   @override
+  String get phoneMonitorActive => 'AI operating phone';
+
+  @override
   String get phoneControlWorking => 'Operating your phone';
 
   @override
@@ -20616,8 +20619,44 @@ class L10nEn extends L10n {
   String get pullRequestSignInTitle => 'Sign in to GitHub for PRs';
 
   @override
+  String get githubProjects => 'GitHub projects';
+
+  @override
+  String get githubProjectsLead =>
+      'Sign in to browse and clone public and private repositories you can access. Projects are saved under ~/workspace/github on this device.';
+
+  @override
+  String get githubClone => 'Clone to workspace';
+
+  @override
+  String get githubCloning => 'Cloning';
+
+  @override
+  String get githubExists => 'This folder exists. Add the existing folder from Workspaces.';
+
+  @override
+  String get githubCloneFailed => 'Clone failed. Check your connection and repository access.';
+
+  @override
+  String githubAddFailed(String path) {
+    return 'Cloned to $path. Add this folder from Workspaces.';
+  }
+
+  @override
+  String get githubEmpty => 'No accessible repositories';
+
+  @override
+  String get githubMore => 'More projects';
+
+  @override
+  String get githubPrivate => 'Private';
+
+  @override
+  String get githubPublic => 'Public';
+
+  @override
   String get pullRequestSignInLead =>
-      'Signed in, private repositories\' pull requests and CI show too. GitHub\'s repo scope also allows writing; the app only uses it to read pull requests, checks and reviews. The token stays on this device and only goes to api.github.com. Revoke it any time in GitHub\'s Settings › Applications.';
+      'GitHub’s repo permission includes write access. This app uses it to read repositories, pull requests and checks, and clone projects you select to this device. Credentials are kept in secure storage and used only with GitHub.';
 
   @override
   String get readListUpdating => 'Updating · previous results';
@@ -22986,7 +23025,7 @@ class L10nEn extends L10n {
   String get searchKwPerformance => 'battery,smooth,lag,lite,full,speed';
 
   @override
-  String get searchKwVoice => 'speech recognition,dictation,microphone,mic,voice,read aloud,voice call,call,TTS,speech';
+  String get searchKwVoice => 'speech recognition,dictation,microphone,mic,voice,read aloud,TTS,speech';
 
   @override
   String get searchKwVoiceReading => 'read aloud,reading voice,TTS,voice,Stella,Tide,speech';
@@ -25371,7 +25410,7 @@ class L10nEn extends L10n {
   String get speechReadSection => 'Read aloud';
 
   @override
-  String get speechReadFooter => 'Used by the read-aloud key under replies, the companion room and voice calls.';
+  String get speechReadFooter => 'Used for reading replies aloud and in the companion room.';
 
   @override
   String get speechVoiceTitle => 'Reading voice';
@@ -25521,7 +25560,7 @@ class L10nEn extends L10n {
   String get speechLiveSystemName => 'System recognizer (Mandarin)';
 
   @override
-  String get speechLiveSystemReadyNote => 'Provided by HarmonyOS, no model to download; calls use it automatically';
+  String get speechLiveSystemReadyNote => 'Provided by HarmonyOS, no model to download';
 
   @override
   String get speechLiveSystemBusy => 'In use';
@@ -25545,7 +25584,7 @@ class L10nEn extends L10n {
 
   @override
   String speechLiveReadyNote(String mb) {
-    return 'Using $mb. Calls use it automatically';
+    return 'Using $mb';
   }
 
   @override
@@ -25553,7 +25592,7 @@ class L10nEn extends L10n {
 
   @override
   String get speechLiveBlockedNote =>
-      'Live captions crashed on this phone and were turned off (calls still work). Delete and redownload to retry.';
+      'Live captions crashed on this phone and were turned off. Delete and redownload to retry.';
 
   @override
   String get speechLiveFooter =>
@@ -25563,7 +25602,7 @@ class L10nEn extends L10n {
   String get speechLiveDeleteTitle => 'Delete the streaming recognizer?';
 
   @override
-  String get speechLiveDeleteBody => 'Calls will stop showing live captions. You can download it again any time.';
+  String get speechLiveDeleteBody => 'This turns off live captions. You can download it again any time.';
 
   @override
   String get speechCallStarting => 'Connecting';

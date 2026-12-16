@@ -28548,6 +28548,12 @@ abstract class L10n {
   /// **'看屏幕、帮你点按，随时可以停'**
   String get phoneControlSubtitle;
 
+  /// No description provided for @phoneMonitorActive.
+  ///
+  /// In zh, this message translates to:
+  /// **'AI 正在操作手机'**
+  String get phoneMonitorActive;
+
   /// No description provided for @phoneControlWorking.
   ///
   /// In zh, this message translates to:
@@ -36114,10 +36120,76 @@ abstract class L10n {
   /// **'登录 GitHub 查看 PR'**
   String get pullRequestSignInTitle;
 
+  /// No description provided for @githubProjects.
+  ///
+  /// In zh, this message translates to:
+  /// **'GitHub 项目'**
+  String get githubProjects;
+
+  /// No description provided for @githubProjectsLead.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录后可浏览和克隆你有权访问的公开、私有仓库。项目保存在本机 ~/workspace/github 下。'**
+  String get githubProjectsLead;
+
+  /// No description provided for @githubClone.
+  ///
+  /// In zh, this message translates to:
+  /// **'克隆到工作区'**
+  String get githubClone;
+
+  /// No description provided for @githubCloning.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在克隆'**
+  String get githubCloning;
+
+  /// No description provided for @githubExists.
+  ///
+  /// In zh, this message translates to:
+  /// **'目录已存在，请从工作区添加已有目录。'**
+  String get githubExists;
+
+  /// No description provided for @githubCloneFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'克隆失败，请检查网络和仓库权限。'**
+  String get githubCloneFailed;
+
+  /// No description provided for @githubAddFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'已克隆到 {path}，可从工作区添加该目录。'**
+  String githubAddFailed(String path);
+
+  /// No description provided for @githubEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有可访问的仓库'**
+  String get githubEmpty;
+
+  /// No description provided for @githubMore.
+  ///
+  /// In zh, this message translates to:
+  /// **'更多项目'**
+  String get githubMore;
+
+  /// No description provided for @githubPrivate.
+  ///
+  /// In zh, this message translates to:
+  /// **'私有'**
+  String get githubPrivate;
+
+  /// No description provided for @githubPublic.
+  ///
+  /// In zh, this message translates to:
+  /// **'公开'**
+  String get githubPublic;
+
   /// No description provided for @pullRequestSignInLead.
   ///
   /// In zh, this message translates to:
-  /// **'登录后能看私有仓库的 PR 和 CI。GitHub 的 repo 权限也包括写入，App 只用它读 PR、检查和评审；令牌只存在这台设备上，只发给 api.github.com。不用了可以在 GitHub 的「Settings › Applications」里撤销。'**
+  /// **'GitHub 的 repo 授权包含写入权限。本应用用它读取仓库、PR 和检查结果，并在你选择项目时克隆到本机。凭据通过本机安全存储保管，仅用于访问 GitHub。'**
   String get pullRequestSignInLead;
 
   /// No description provided for @readListUpdating.
@@ -40143,7 +40215,7 @@ abstract class L10n {
   /// No description provided for @searchKwVoice.
   ///
   /// In zh, this message translates to:
-  /// **'语音识别,麦克风,听写,说话,语音,朗读,语音通话,打电话,TTS,声音'**
+  /// **'语音识别,麦克风,听写,说话,语音,朗读,TTS,声音'**
   String get searchKwVoice;
 
   /// No description provided for @searchKwVoiceReading.
@@ -44199,7 +44271,7 @@ abstract class L10n {
   /// No description provided for @speechReadFooter.
   ///
   /// In zh, this message translates to:
-  /// **'回复下方的朗读键、伙伴小屋和语音通话都用这个声音。'**
+  /// **'回复朗读和伙伴小屋都用这个声音。'**
   String get speechReadFooter;
 
   /// No description provided for @speechVoiceTitle.
@@ -44481,7 +44553,7 @@ abstract class L10n {
   /// No description provided for @speechLiveSystemReadyNote.
   ///
   /// In zh, this message translates to:
-  /// **'由鸿蒙系统提供，不用下载模型，通话时自动使用'**
+  /// **'由鸿蒙系统提供，不用下载模型'**
   String get speechLiveSystemReadyNote;
 
   /// No description provided for @speechLiveSystemBusy.
@@ -44511,13 +44583,13 @@ abstract class L10n {
   /// No description provided for @speechLiveAbsentNote.
   ///
   /// In zh, this message translates to:
-  /// **'下载后支持通话边说边出字、插话打断更灵敏。约 {mb}，纯本地运行'**
+  /// **'下载后支持边说边出字。约 {mb}，纯本地运行'**
   String speechLiveAbsentNote(String mb);
 
   /// No description provided for @speechLiveReadyNote.
   ///
   /// In zh, this message translates to:
-  /// **'已占用 {mb}，通话时自动使用'**
+  /// **'已占用 {mb}'**
   String speechLiveReadyNote(String mb);
 
   /// No description provided for @speechLiveBlocked.
@@ -44529,7 +44601,7 @@ abstract class L10n {
   /// No description provided for @speechLiveBlockedNote.
   ///
   /// In zh, this message translates to:
-  /// **'在本机运行时异常，实时字幕已停用（不影响通话）。可删除后重新下载再试。'**
+  /// **'在本机运行时异常，实时字幕已停用。可删除后重新下载再试。'**
   String get speechLiveBlockedNote;
 
   /// No description provided for @speechLiveFooter.
@@ -44547,7 +44619,7 @@ abstract class L10n {
   /// No description provided for @speechLiveDeleteBody.
   ///
   /// In zh, this message translates to:
-  /// **'删除后通话不再显示实时字幕，随时可以重新下载。'**
+  /// **'删除后将停用实时字幕，随时可以重新下载。'**
   String get speechLiveDeleteBody;
 
   /// No description provided for @speechCallStarting.

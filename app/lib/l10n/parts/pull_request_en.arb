@@ -48,5 +48,23 @@
   "pullRequestAnonymous": "Not signed in to GitHub: public repositories only, and GitHub allows 60 requests an hour per network",
   "pullRequestSignOut": "Sign out",
   "pullRequestSignInTitle": "Sign in to GitHub for PRs",
-  "pullRequestSignInLead": "Signed in, private repositories' pull requests and CI show too. GitHub's repo scope also allows writing; the app only uses it to read pull requests, checks and reviews. The token stays on this device and only goes to api.github.com. Revoke it any time in GitHub's Settings › Applications."
+  "githubProjects": "GitHub projects",
+  "githubProjectsLead": "Sign in to browse and clone public and private repositories you can access. Projects are saved under ~/workspace/github on this device.",
+  "githubClone": "Clone to workspace",
+  "githubCloning": "Cloning",
+  "githubExists": "This folder exists. Add the existing folder from Workspaces.",
+  "githubCloneFailed": "Clone failed. Check your connection and repository access.",
+  "githubAddFailed": "Cloned to {path}. Add this folder from Workspaces.",
+  "githubEmpty": "No accessible repositories",
+  "githubMore": "More projects",
+  "githubPrivate": "Private",
+  "githubPublic": "Public",
+  "pullRequestSignInLead": "GitHub’s repo permission includes write access. This app uses it to read repositories, pull requests and checks, and clone projects you select to this device. Credentials are kept in secure storage and used only with GitHub.",
+  "@githubAddFailed": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  }
 }

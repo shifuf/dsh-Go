@@ -56,7 +56,7 @@ class PhoneTraceStore(private val read: () -> String?, private val commit: (Stri
     companion object {
         const val MAX_TASKS = 50
         private val TOOLS = setOf("apps", "open", "intent", "calendar_list", "notify", "clipboard", "screen", "collect",
-            "tap", "type", "scroll", "key", "tap_xy", "handoff", "android_shell", "diagnostics", "replay", "run", "task", "unknown")
+            "tap", "type", "scroll", "key", "tap_xy", "handoff", "android_shell", "shell", "diagnostics", "replay", "run", "task", "unknown")
         private val OUTCOMES = setOf("success", "error", "denied", "stopped")
         private val STEP_TIMINGS = listOf("resolve_ms", "act_ms", "wait_ms")
         private val STEP_COUNTERS = listOf("wait_event_count", "tree_node_visits")

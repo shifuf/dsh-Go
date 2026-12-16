@@ -110,9 +110,7 @@ import 'companion_persona_page.dart';
 import 'companion_room_panel.dart';
 import 'companion_session_bind_sheet.dart';
 import '../../companion/companion_lines.dart';
-import '../../companion/companion_call.dart';
 import '../../companion/companion_roster.dart';
-import '../speech/voice_call_page.dart' show openVoiceCall;
 import 'companion_voice_page.dart';
 import 'companion_stage.dart';
 import 'companion_tasks_page.dart';
@@ -811,7 +809,6 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   @override
   void failed(Object error, {String? retry}) {
-    _call?.done();
     _submitFailures++;
     if (!mounted || !_attachment.isAttached) return;
     if (error is CompanionHostError && error.hostFailure == CompanionHostFailure.interrupted) {
@@ -1733,8 +1730,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   // ── Voice ────────────────────────────────────────────────────────────────
 
-  /// On a call the call reads her words; the room itself stays quiet.
-  bool get _voiceOn => _call == null && _ttsReady && (ref.read(companionEffectiveVoiceProvider)?.on ?? false);
+  bool get _voiceOn => _ttsReady && (ref.read(companionEffectiveVoiceProvider)?.on ?? false);
 
   /// Prepares her DeepSeek voice again if it is on but not ready. A voice
   /// already ready keeps its per-line fallback.
@@ -2489,7 +2485,6 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       }
     }
     _marksHandled = reply.marks.length;
-    if (_call case final call? when user != _callBaseline) call.reply(reply.words, running: running);
 
     final fresh = reply.words.length - _wordsSpoken;
     final aloud = _voiceOn && error == null;
@@ -2687,40 +2682,6 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     // one turned back before that was not, and a view asking to resend keeps its
     // button.
     return _submitCommits != commits || _submitFailures == failures;
-  }
-
-  /// 语音通话 with her: the call page over the room, her as its backdrop,
-  /// each thing said sent the way a typed line is.
-  CompanionCallConversation? _call;
-  String? _callBaseline;
-
-  Future<void> _openCall() async {
-    _acted();
-    _hush();
-    _objectTimer?.cancel();
-    _focus.unfocus();
-    if (_voice.active || _voice.cancelling) await _voice.cancel();
-    if (!mounted) return;
-    final call = _call = CompanionCallConversation(
-      (text) async {
-        if (!mounted || _attachment.preparing || !_attachment.isAttached) return false;
-        _callBaseline = _baselineUser;
-        _retireGreeting();
-        setState(() {
-          _bubble = null;
-          _myLine = text.trim();
-        });
-        _stage.command('mood', {'mood': 'thinking'});
-        await _attachment.submit(text, voiceCall: true);
-        return true;
-      },
-      _stop,
-      fullMode: () => mounted && !_light,
-      session: () => mounted && !_light ? _sessionId : null,
-      waitingForOwner: () => _attachment.waitingForOwner,
-    );
-    await openVoiceCall(context, title: _name(context.l10n), conversation: call, backdrop: CallBackdrop.companion);
-    if (identical(_call, call)) _call = null;
   }
 
   void _checkNotesSelectionRoute() {
@@ -4891,7 +4852,6 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                     voiceAvailable: _voice.available,
                     onSend: _send,
                     onStop: _stop,
-                    onCall: _openCall,
                     onVoice: () {
                       // Reaching for the microphone is already doing something.
                       _acted();

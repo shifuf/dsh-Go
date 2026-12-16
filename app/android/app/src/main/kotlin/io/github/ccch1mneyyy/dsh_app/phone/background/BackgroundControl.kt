@@ -116,8 +116,6 @@ class BackgroundControl private constructor(context: Context) {
     @Volatile private var parallelLimit = parallelPrefs.getInt("limit", 1)
     @Volatile private var selectionChange: Any? = null
     private val keepPrefs = app.getSharedPreferences("phone-privileged-keep", Context.MODE_PRIVATE)
-    private val keep = PrivilegedKeepState(keepPrefs.getString("keptMode", "off") ?: "off",
-        PhoneControl.switchedOn(app), Build.VERSION.SDK_INT >= BackgroundPolicy.MIN_SDK)
     private val recovery = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-privileged-keep").apply { isDaemon = true } }
     // Pairing from the App and from the notification share one queue: an older attempt can't
     // stop a newer one's discovery, and its result can't replace the newer one's notification.
@@ -135,8 +133,20 @@ class BackgroundControl private constructor(context: Context) {
     }) { transportChanged("sharedApi") }
     private val adb = AdbStarter(app) { transportChanged("adb") }
     private val root = RootStarter(app) { transportChanged("root") }
+    // Selecting a screen never grants permission to start su or keep a channel alive.
+    private val keep = PrivilegedKeepState(keepPrefs.getString("keptMode", "off") ?: "off",
+        PhoneControl.switchedOn(app), androidOk(), preferredMode())
+
+    private fun preferredMode(): String {
+        keepPrefs.getString("selectedMode", null)?.let { return it }
+        if (!androidOk()) return "off"
+        val shared = shizuku.status()
+        if (shared.granted) return shared.provider ?: "shizuku"
+        return if (adb.status().paired) "adb" else shared.provider ?: "shizuku"
+    }
 
     private val mode: String get() = keep.mode
+    internal val selected: Boolean get() = mode != "off"
     @Volatile private var rootSelected = mode == "root"
     @Volatile private var channel: PrivilegedChannel? = null
     private val taskResource = BackgroundTaskSlot<BackgroundDisplay, PrivilegedChannel>(this)
@@ -374,7 +384,7 @@ class BackgroundControl private constructor(context: Context) {
             else mapOf("ok" to false, "reason" to AppStrings.get(app, R.string.background_viewport_save_failed))
     }
 
-    fun setBackgroundMode(newMode: String, mayStart: () -> Boolean = { true }): Map<String, Any?> {
+    fun setBackgroundMode(newMode: String, disablingPhone: Boolean = false, mayStart: () -> Boolean = { true }): Map<String, Any?> {
         if (!beginTransportUse()) return transportBusy()
         try {
             val provider = shizuku.status().provider
@@ -425,7 +435,10 @@ class BackgroundControl private constructor(context: Context) {
                 }
                 val allowed = { mayStart() && !interruptRequested && selectionChange == null && keep.selectionCurrent(selection) }
                 val cleared = synchronized(preferenceGuard) {
-                    keep.keptMode != "off" || keepPrefs.edit().putString("keptMode", "off").commit()
+                    val editor = keepPrefs.edit()
+                    if (!disablingPhone) editor.putString("selectedMode", selected)
+                    if (keep.keptMode == "off") editor.putString("keptMode", "off")
+                    editor.commit()
                 }
                 updateKeepListeners()
                 if (!cleared) { notifyChanged(); return keepFailure("persistenceFailed") }
@@ -977,7 +990,16 @@ class BackgroundControl private constructor(context: Context) {
     }
 
     /** A previously disabled phone must not revive an old persisted keep on the next process start. */
-    internal fun preparePhoneEnable(): Boolean = PhoneControl.switchedOn(app) || saveKeep(clearKeep())["ok"] == true
+    internal fun preparePhoneEnable(): Boolean {
+        if (PhoneControl.switchedOn(app)) return true
+        if (saveKeep(clearKeep())["ok"] != true) return false
+        val preferred = preferredMode()
+        synchronized(keepGuard) {
+            keep.select(preferred)
+            rootSelected = preferred == "root"
+        }
+        return true
+    }
 
     internal fun clearKeepForMode(requested: String): PrivilegedKeepState.Ticket? {
         cancelUnwantedPending()

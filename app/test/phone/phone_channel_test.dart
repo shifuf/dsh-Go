@@ -155,6 +155,32 @@ void main() {
     expect((await channel.adbConnect()).reason, '无障碍服务没有连接');
   });
 
+  test('shell permissions default off and survive unrelated status updates', () async {
+    expect(PhoneStatus.fromMap({}).shell.isOriginal, isTrue);
+    final native = FakePhoneNative(status: {
+      ...phoneStatus(),
+      'shell': {
+        'mode': 'safe',
+        'allowed': ['id'],
+        'sdcardAllowed': true,
+        'commands': [
+          {'name': 'id', 'group': 'read', 'desc': 'identity'},
+        ],
+      },
+    })..install();
+    final shell = (await channel.status()).copyWith(enabled: true).shell;
+    expect(shell.mode, 'safe');
+    expect(shell.commands.single.group, 'read');
+    expect(shell.isAllowed('id'), isTrue);
+    expect(shell.sdcardAllowed, isTrue);
+    expect(await channel.setShellMode('safe'), isTrue);
+    expect(await channel.setAllowedCommands(['id']), isTrue);
+    expect(await channel.setSdcardAllowed(false), isTrue);
+    expect(native.callsOf('setShellMode').single.arguments, {'mode': 'safe'});
+    expect(native.callsOf('setAllowedCommands').single.arguments, {'commands': ['id']});
+    expect(native.callsOf('setSdcardAllowed').single.arguments, {'on': false});
+  });
+
   test('method arguments follow the contract', () async {
     final native = FakePhoneNative()..install();
     await channel.setEnabled(true);

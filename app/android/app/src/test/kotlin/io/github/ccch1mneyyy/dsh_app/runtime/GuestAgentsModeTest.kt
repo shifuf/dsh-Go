@@ -9,6 +9,31 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class GuestAgentsModeTest {
+    @Test fun virtualDisplayInstructionsUseAndroidInBothLocales() {
+        for (locale in listOf("zh-CN", "en")) {
+            val root = kotlin.io.path.createTempDirectory("agents-display").toFile()
+            try {
+                GuestSetup.writeAgentsMd(root, phoneStorage = true, phoneControl = true, nativeLocale = locale)
+                val rule = File(root, "root/.dsh/AGENTS.md").readLines().single { it.contains("Xvfb") }
+                assertTrue(rule.contains("Android"))
+                assertTrue(rule.contains("screen(background:true)"))
+                assertTrue(rule.contains("open(app, background:true)"))
+            } finally { root.deleteRecursively() }
+        }
+    }
+
+    @Test fun localApkInstallUsesRootShellInBothLocales() {
+        for (locale in listOf("zh-CN", "en")) {
+            val root = kotlin.io.path.createTempDirectory("agents-apk").toFile()
+            try {
+                GuestSetup.writeAgentsMd(root, phoneStorage = true, phoneControl = true, nativeLocale = locale)
+                val install = File(root, "root/.dsh/AGENTS.md").readLines().single { it.contains("`pm install`") }
+                assertTrue(install.contains("`mcp__phone__shell`"))
+                assertTrue(install.contains("`timeoutMs`"))
+            } finally { root.deleteRecursively() }
+        }
+    }
+
     @Test fun managedInstructionsUseTheSelectedLocale() {
         val root = kotlin.io.path.createTempDirectory("agents-locale").toFile()
         try {

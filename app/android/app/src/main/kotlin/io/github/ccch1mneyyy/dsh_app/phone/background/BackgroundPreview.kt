@@ -30,7 +30,7 @@ class BackgroundPreview(
     }
     private val main = Handler(Looper.getMainLooper())
     private val prefs = context.getSharedPreferences("phone-background-preview", Context.MODE_PRIVATE)
-    @Volatile var enabled = prefs.getBoolean("enabled", false)
+    @Volatile var enabled = prefs.getBoolean("enabled", true)
         private set
     private val consumers = LinkedHashMap<Any, Consumer>()
     private var selectedTaskId: Long? = null // Selection survives a not-yet-ready target.

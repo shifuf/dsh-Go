@@ -95,6 +95,18 @@ Map<String, Object? Function(http.Request)> _openRoutes({Object? pulls}) => {
 };
 
 void main() {
+  test('repository pages include private projects and reject malformed paths', () async {
+    final api = GitHubPulls(
+      _github({
+        '/user/repos': (request) => [
+          {'full_name': request.url.queryParameters['page'] == '2' ? 'octo/app' : 'octo/../app', 'private': true},
+        ],
+      }),
+    );
+    expect(await api.repositories(2), [(repo: _repo, private: true)]);
+    await expectLater(api.repositories(1), throwsA(isA<GitHubException>()));
+  });
+
   test('an open PR with its checks, review and merge state', () async {
     final seen = <http.Request>[];
     final pulls = GitHubPulls(_github(_openRoutes(), seen: seen), token: 'gho_secret');

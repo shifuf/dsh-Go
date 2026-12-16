@@ -22,6 +22,7 @@ import '../../state/system_actions_state.dart';
 import '../../runtime/runtime_bridge.dart';
 import '../../state/engine_control.dart';
 import '../../state/hosts_state.dart';
+import '../../state/chat_pills_state.dart';
 import '../../state/phone_state.dart';
 import '../common/ask_ai.dart';
 import '../common/list_page_row.dart';
@@ -210,6 +211,15 @@ class _PermissionPageState extends ConsumerState<PermissionPage> {
           value: confirm?.label,
           onTap: () => unawaited(openSpot(context, Spots.phoneConfirm)),
         ),
+        if (ref.watch(operatingSystemProvider) == 'android')
+          ListPageRow(
+            title: '显示会话权限胶囊',
+            subtitle: '在聊天框旁显示会话权限状态',
+            trailing: Switch.adaptive(
+              value: ref.watch(sessionPillVisibleProvider),
+              onChanged: ref.read(sessionPillVisibleProvider.notifier).set,
+            ),
+          ),
       ],
     );
 

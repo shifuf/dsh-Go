@@ -70,18 +70,19 @@ class PhoneCallerGuestTest {
         val root = Files.createTempDirectory("phone-caller-guest").toFile()
         try {
             val info = File(root, "etc/dsh-app/runtime.json")
-            assertEquals(PhoneGuest.PATCH_YAML + PhoneGuest.DIAGNOSTICS_PRESET_YAML, PhoneGuest.patchYaml(root))
+            val presets = PhoneGuest.DIAGNOSTICS_PRESET_YAML + PhoneGuest.PRESET_DEFAULT_YAML
+            assertEquals(PhoneGuest.PATCH_YAML + presets, PhoneGuest.patchYaml(root))
             info.parentFile.mkdirs()
             for (text in listOf("not json", "{}", "{\"dshPatches\":[\"unrelated.diff\"]}")) {
                 info.writeText(text)
-                assertEquals(PhoneGuest.PATCH_YAML + PhoneGuest.DIAGNOSTICS_PRESET_YAML, PhoneGuest.patchYaml(root))
+                assertEquals(PhoneGuest.PATCH_YAML + presets, PhoneGuest.patchYaml(root))
             }
             info.writeText(Json.write(mapOf("dshPatches" to listOf(PhoneGuest.CALLER_PATCH))))
             PhoneGuest.writeFiles(root, "export const name = 'phone-skills-test';")
             val overlay = PhoneGuest.guestFile(root, PhoneGuest.PATCH).readText()
             assertEquals(PhoneGuest.PATCH_YAML + "        dshGoPhoneCaller: true\n" +
                 "    - id: dsh-app-phone-skills\n      name: '" + PhoneGuest.SKILLS + "'\n" +
-                PhoneGuest.DIAGNOSTICS_PRESET_YAML, overlay)
+                presets, overlay)
             assertTrue(overlay.indexOf("dshGoPhoneCaller: true") < overlay.indexOf("    - id: preset-dsh-go-diagnostics"))
             assertEquals(PhoneGuest.RELAY_JS, PhoneGuest.guestFile(root, PhoneGuest.RELAY).readText())
             assertEquals(PhoneGuest.DIAGNOSTICS_POLICY_JS, PhoneGuest.guestFile(root, PhoneGuest.DIAGNOSTICS_POLICY).readText())
@@ -130,7 +131,7 @@ class PhoneCallerGuestTest {
             val overlay = PhoneGuest.patchYaml(root)
             assertEquals(listOf("@deepseek-ai/dsh-mcp-client", "@deepseek-ai/dsh-agent-preset",
                 "/opt/dsh-app/phone/diagnostics-policy.mjs", "@deepseek-ai/dsh-tool-registry-native",
-                "@deepseek-ai/dsh-persona"),
+                "@deepseek-ai/dsh-persona", "@deepseek-ai/dsh-agent-preset-registry"),
                 Regex("name: '([^']+)'").findAll(overlay).map { it.groupValues[1] }.toList())
             assertFalse(overlay.contains("dshGoPhoneCaller: true"))
             assertFalse(overlay.contains("dsh-app-phone-skills"))

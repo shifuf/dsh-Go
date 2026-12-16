@@ -275,6 +275,8 @@ class FakePhoneNative {
     switch (call.method) {
       case 'status':
         return onStatus?.call() ?? status;
+      case 'setShellMode' || 'setAllowedCommands' || 'setSdcardAllowed':
+        return accept;
       case 'setEnabled':
         if (accept) status = {...status, 'enabled': args['enabled']};
         return accept;
