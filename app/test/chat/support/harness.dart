@@ -403,6 +403,7 @@ class ChatHarness {
     this.runtime,
     this.extra = const [],
     this.newChatCatalogs = false,
+    this.agentPresets = const [],
     FakePicker? picker,
   }) : sessions = FakeSessions(created: created),
        picker = picker ?? FakePicker();
@@ -425,6 +426,7 @@ class ChatHarness {
   /// Off by default: suites that script their Host's traffic must not leave
   /// catalog requests in flight (test/chat/new_chat_options_test.dart opts in).
   final bool newChatCatalogs;
+  final List<AgentPresetInfo> agentPresets;
   final controllers = <String, FakeChatController>{};
   final balanceRequests = <String>[];
 
@@ -458,7 +460,7 @@ class ChatHarness {
     }),
     hostCommandsProvider.overrideWith((ref, sessionId) async => testHostCommands),
     if (!newChatCatalogs) ...[
-      agentPresetsProvider.overrideWith((ref) async => null),
+      agentPresetsProvider.overrideWith((ref) async => agentPresets),
       permissionStateProvider.overrideWith((ref, sessionId) async => null),
     ],
     sessionUsageProvider.overrideWith2((id) => FakeUsage(id, usage[id] ?? SessionUsage.empty)),

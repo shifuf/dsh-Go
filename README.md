@@ -177,8 +177,9 @@ DSH Go 是基于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harn
 
 - **本机运行与远程遥控**：三端均内置本机引擎（Android 含 Ubuntu 环境，iOS / 鸿蒙支持可选 Linux），也可通过 SSH 或李国宝老师开发的 [DSHarness Remote](https://github.com/liguobao/ds-harness-remote) 随时切到电脑、服务器上的 DSH。
 - **聊天、交互卡片与语音**：支持多模型与第三方渠道、语音输入与语音通话、时间线任务干预、流式交互卡片（计算器/图表/表单/HTML 小应用），原生界面与网页版一键切换。
+- **蜂巢多 Agent 会话**：在同一个房间里加入 DSH、Codex、Claude 等 Agent，统一查看时间线，随时暂停、恢复和切换成员；支持「分工做」与「各想各的」两种协作方式，Agent 还能查询版本并升级。
 - **插件、连接器与 MCP**：内置插件市场与原生界面，直接在 App 内管理自定义 MCP 服务器与飞书、企业微信、钉钉、Notion 等官方连接器；仓库附带 SDK 与示例。
-- **手机操控与系统操作**：开启权限后由本机引擎辅助读屏、点按或执行系统操作（Android 无障碍 + Shizuku/ADB、iOS CoreDevice/XCTest、鸿蒙系统操作），随时可停。
+- **手机操控与系统操作**：开启权限后由本机引擎辅助读屏、点按或执行系统操作（Android 无障碍 + Shizuku/ADB、iOS CoreDevice/XCTest、鸿蒙系统操作），支持按 Agent 会话隔离的后台虚拟屏监看，随时可停。
 - **伙伴小屋、酒馆与创意工坊**：支持桌宠、Live2D 伙伴小屋与跨手机门廊串门、角色卡酒馆与主题工坊；用不上的模块可在**精简模式**中一键收起。
 - **分享与外观**：支持分享卡、端到端加密对话回放链接，以及自定义主题、图标、壁纸与中英双语。
 

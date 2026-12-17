@@ -19,25 +19,38 @@ void main() {
     final transcript = ChatTranscript();
     transcript.apply(_ev(1, 'permission/preset', {'preset': 'read-only'}));
     transcript.apply(_ev(2, 'plan/mode', {'active': true}));
+    transcript.apply(_ev(3, 'agent-preset/selected', {'agentPreset': 'standard'}));
     const proj0 = SessionProjections(0, {});
-    expect(foldSessionModes(proj0, transcript.events), const SessionModes(preset: 'read-only', plan: true));
+    expect(
+      foldSessionModes(proj0, transcript.events),
+      const SessionModes(preset: 'read-only', plan: true, agentPreset: 'standard'),
+    );
 
     // Strict append updates incrementally.
-    transcript.apply(_ev(3, 'permission/preset', {'preset': 'auto'}));
-    expect(foldSessionModes(proj0, transcript.events), const SessionModes(preset: 'auto', plan: true));
-    transcript.apply(_ev(4, 'plan/mode', {'active': false}));
-    expect(foldSessionModes(proj0, transcript.events), const SessionModes(preset: 'auto'));
+    transcript.apply(_ev(4, 'permission/preset', {'preset': 'auto'}));
+    expect(
+      foldSessionModes(proj0, transcript.events),
+      const SessionModes(preset: 'auto', plan: true, agentPreset: 'standard'),
+    );
+    transcript.apply(_ev(5, 'plan/mode', {'active': false}));
+    expect(foldSessionModes(proj0, transcript.events), const SessionModes(preset: 'auto', agentPreset: 'standard'));
 
     // Higher asOfSeq skips earlier events cleanly.
-    const proj3 = SessionProjections(3, {
+    const proj3 = SessionProjections(4, {
       'permissions': {'currentValue': 'workspace-write'},
       'plan': {'active': true},
     });
-    expect(foldSessionModes(proj3, transcript.events), const SessionModes(preset: 'workspace-write'));
+    expect(
+      foldSessionModes(proj3, transcript.events),
+      const SessionModes(preset: 'workspace-write', agentPreset: 'standard'),
+    );
 
     // Overwriting an older seq bumps epoch and invalidates cached fold.
-    transcript.apply(_ev(3, 'permission/preset', {'preset': 'danger-full-access'}));
-    expect(foldSessionModes(proj0, transcript.events), const SessionModes(preset: 'danger-full-access'));
+    transcript.apply(_ev(4, 'permission/preset', {'preset': 'danger-full-access'}));
+    expect(
+      foldSessionModes(proj0, transcript.events),
+      const SessionModes(preset: 'danger-full-access', plan: true, agentPreset: 'standard'),
+    );
   });
 
   test('phoneThoughtOf backwards scan matches paragraph edge cases', () {

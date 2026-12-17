@@ -320,8 +320,10 @@ integration('full engine distinguishes a completed empty SIWC Agent response fro
   const frame = (type, response) => `data: ${JSON.stringify({ type, response })}\n\n`;
   const empty = frame('response.completed', { status: 'completed', output: [] });
   const calls = [];
+  const requestHeaders = [];
   let reply;
   const upstream = createServer(async (req, res) => {
+    requestHeaders.push(req.headers);
     if (req.url === '/v1/models') {
       res.end(JSON.stringify({ models: [{ slug: model, visibility: 'list', input_modalities: ['text'] }] }));
       return;
@@ -361,6 +363,8 @@ integration('full engine distinguishes a completed empty SIWC Agent response fro
       const finish = response.body.at(-1);
       assert.equal(calls.length, before + 1);
       assert.equal(calls.at(-1).model, model);
+      assert.equal(requestHeaders.at(-1)['user-agent'], 'codex_cli_rs/0.177.4');
+      assert.equal(requestHeaders.at(-1).originator, 'codex_cli_rs');
       assert.equal(finish.terminal, terminal);
       assert.deepEqual(finish.error, { code });
       assert.equal(finish.complete, false);

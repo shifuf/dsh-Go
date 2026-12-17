@@ -101,7 +101,7 @@ void main() {
     await _pump(tester, ChatHarness(newChatCatalogs: true), host);
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('new-chat-preset')), findsOneWidget);
-    expect(find.text('标准模式'), findsOneWidget);
+    expect(find.text('标准模式'), findsWidgets);
     expect(find.text('工作区内修改'), findsOneWidget);
 
     await tester.tap(find.text('标准模式'));
@@ -109,6 +109,30 @@ void main() {
     expect(find.text('这次对话的预设'), findsOneWidget);
     expect(find.text('极简模式'), findsOneWidget);
     expect(find.text('Companion'), findsNothing);
+  });
+
+  testWidgets('the composer exposes model and Agent selectors while typing', (tester) async {
+    final host = _Host();
+    await _pump(
+      tester,
+      ChatHarness(
+        newChatCatalogs: true,
+        agentPresets: const [
+          AgentPresetInfo(id: 'standard', isDefault: true),
+          AgentPresetInfo(id: 'minimal'),
+        ],
+      ),
+      host,
+    );
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('composer-model')), findsOneWidget);
+    expect(find.byKey(const ValueKey('composer-agent-preset')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('composer-agent-preset')));
+    await pumpFrames(tester, 6);
+    expect(find.text('这次对话的预设'), findsOneWidget);
+    expect(find.byKey(const ValueKey('agent-preset-minimal')), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('a pick holds until the first send, which applies it before the prompt', (tester) async {

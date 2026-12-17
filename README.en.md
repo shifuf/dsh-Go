@@ -177,8 +177,9 @@ DSH Go is an unofficial community mobile client built on [DeepSeek Harness](http
 
 - **On-device runtime & remote hosts:** built-in local engine on all three platforms (Ubuntu on Android; optional Linux on iOS and HarmonyOS), plus one-tap switching to computers or servers over SSH or [DSHarness Remote](https://github.com/liguobao/ds-harness-remote) by Li Guobao (liguobao).
 - **Chat, interactive cards & voice:** switch models and custom providers, use voice dictation or live voice calls, steer multi-step runs from the Timeline, render live interactive cards and HTML mini-apps, and toggle between native UI and the web interface.
+- **Agent Hive sessions:** place DSH, Codex, Claude and other agents in one room with one timeline, then pause, resume, or switch between members without losing context. Choose **Work split** or **Think separately**, and check or update installed agent versions from Settings.
 - **Plugins, connectors & MCP:** built-in Plugin Market and native plugin UI, plus in-app management for custom MCP servers and official connectors (Feishu, WeCom, DingTalk, Notion, etc.); SDK and examples are included in this repo.
-- **Phone control & system actions:** after you grant permissions, let the local engine assist on-device (Accessibility + Shizuku/ADB on Android, CoreDevice/XCTest on iOS, System actions on HarmonyOS) and stop it anytime.
+- **Phone control & system actions:** after you grant permissions, let the local engine assist on-device (Accessibility + Shizuku/ADB on Android, CoreDevice/XCTest on iOS, System actions on HarmonyOS), with per-agent background virtual-screen monitoring that can be stopped anytime.
 - **Companion room, Tavern & Workshop:** status pets, Live2D Companion room with cross-phone Porch visits, character-card Tavern, and a Creative Workshop; hide anything you don't need in **Simple mode**.
 - **Sharing & appearance:** share cards, end-to-end encrypted replay links, custom themes, icons, wallpapers, and full Chinese/English UI.
 

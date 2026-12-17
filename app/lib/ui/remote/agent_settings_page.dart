@@ -35,11 +35,12 @@ import '../../state/model_channels_state.dart';
 import '../../state/connection_state.dart';
 import '../bots/bots_page.dart' show BotTag;
 import '../chat/agent/agent_mark.dart';
-import '../chat/agent/agent_mode_sheet.dart' show agentModeHint;
+import '../chat/agent/agent_mode_sheet.dart' show agentModeSubtitle;
 import '../chat/agent/agent_model_sheet.dart' show agentShortModel;
 import '../chat/model_sheet.dart' show effortLabel;
 import '../common/list_page_row.dart';
 import '../common/page_hero.dart';
+import '../common/risk_notice.dart';
 import '../common/status_chip.dart';
 import '../common/think_glyph.dart';
 import '../features/feature_widgets.dart';
@@ -53,6 +54,7 @@ import 'agent_custom_page.dart';
 import 'agent_inventory_pages.dart';
 import 'agent_providers_page.dart' show agentSignsInPerService;
 import 'agent_sign_in_page.dart';
+import 'agent_update_card.dart';
 import 'model_channels_page.dart';
 
 /// The host sheet's dot and word for [backend].
@@ -74,10 +76,10 @@ const _installable = {'claude', 'codex', 'acp:pi', 'acp:agy'};
 
 /// Installs [backend] on the active Host and says how it went, if whoever
 /// asked is still on screen (the install itself carries on either way).
-Future<void> installAgentWithNotice(BuildContext context, WidgetRef ref, AgentBackendInfo backend) async {
+Future<void> installAgentWithNotice(BuildContext context, WidgetRef ref, AgentBackendInfo backend, {String? version}) async {
   final messenger = ScaffoldMessenger.maybeOf(context);
   final l10n = context.l10n;
-  final failure = await ref.read(agentInstallsProvider.notifier).install(backend);
+  final failure = await ref.read(agentInstallsProvider.notifier).install(backend, version: version);
   if (!context.mounted) return;
   if (failure == null) Feel.finished();
   messenger?.showSnackBar(
@@ -255,22 +257,7 @@ class AgentSettingsPage extends ConsumerWidget {
               gap,
               _NewChatDefaults(backendId: _id, label: backend.label),
               AgentInventoryCard(backendId: _id),
-              ListPageCard(
-                children: [
-                  ListPageRow(icon: AppIcons.info, title: l10n.commonVersion, value: backend.version ?? '—'),
-                  // Only a missing or too-old agent: installing pins DSH Go's version, which
-                  // would take a newer one the host already has back down.
-                  if (_installable.contains(_id) && (installing || backend.stale))
-                    ListPageRow(
-                      icon: AppIcons.refresh,
-                      title: installing ? l10n.agentSettingsUpdating : l10n.agentSettingsUpdate,
-                      subtitle: installing && progress.isNotEmpty ? progress : l10n.agentSettingsUpdateHint,
-                      trailing: installing ? const AgentRowSpinner() : null,
-                      chevron: false,
-                      onTap: installing ? null : () => unawaited(installAgentWithNotice(context, ref, backend)),
-                    ),
-                ],
-              ),
+              AgentUpdateCard(backend: backend),
             ],
             if (_id.startsWith('acp:custom-')) ...[
               gap,
@@ -316,8 +303,8 @@ class _NewChatDefaults extends ConsumerWidget {
       required List<AgentOption> options,
       required String? current,
       required String Function(AgentOption option) labelOf,
-      String? Function(AgentOption option)? hintOf,
-      required void Function(String? picked) onPicked,
+      String? Function(AgentOption option)? subtitleOf,
+      required FutureOr<void> Function(String? picked) onPicked,
     }) async {
       final picked = await showChoiceSheet<String>(
         context,
@@ -329,16 +316,18 @@ class _NewChatDefaults extends ConsumerWidget {
             Choice(
               option.id,
               labelOf(option),
-              subtitle: switch (option.description) {
-                final description? when description.isNotEmpty => description,
-                _ => hintOf?.call(option),
-              },
+              subtitle: subtitleOf != null
+                  ? subtitleOf(option)
+                  : switch (option.description) {
+                      final description? when description.isNotEmpty => description,
+                      _ => null,
+                    },
             ),
         ],
       );
-      if (picked == null || picked == (current ?? '')) return;
+      if (picked == null || picked == (current ?? '') || !context.mounted) return;
       Feel.tick();
-      onPicked(picked.isEmpty ? null : picked);
+      await onPicked(picked.isEmpty ? null : picked);
     }
 
     String valueOf(String? id, List<AgentOption> options, String Function(String id, String? label) name) =>
@@ -393,13 +382,18 @@ class _NewChatDefaults extends ConsumerWidget {
                   icon: AppIcons.permissions,
                   title: l10n.agentControlMode,
                   value: valueOf(defaults.mode, defaults.modes, (id, name) => name ?? id),
-                  onTap: () => pick(
-                    title: l10n.agentControlMode,
-                    options: defaults.modes,
-                    current: defaults.mode,
-                    labelOf: (o) => o.label,
-                    hintOf: (o) => agentModeHint(l10n, backendId, o.id),
-                    onPicked: (mode) => unawaited(controller.pick(mode: mode)),
+                  onTap: () => unawaited(
+                    pick(
+                      title: l10n.agentControlMode,
+                      options: defaults.modes,
+                      current: defaults.mode,
+                      labelOf: (o) => o.label,
+                      subtitleOf: (o) => agentModeSubtitle(l10n, backendId, o),
+                      onPicked: (mode) async {
+                        if (agentModeIsBypass(mode) && !await confirmRisk(context, RiskNotices.fullAccess)) return;
+                        await controller.pick(mode: mode);
+                      },
+                    ),
                   ),
                 ),
             ],

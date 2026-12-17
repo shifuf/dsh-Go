@@ -111,8 +111,7 @@ async function installAgy({ signal, onProgress }) {
 }
 
 /** `verify()` detects the backend again; an install only counts once detection finds it. */
-export async function installAgent(id, module, dataRoot, { signal, onProgress, verify }) {
-  const spec = installationOf(id, module);
+export async function installAgent(id, module, dataRoot, { signal, onProgress, verify, spec = installationOf(id, module) }) {
   if (id === 'claude') return installClaudeSdk(dataRoot, spec.version, { signal, onProgress });
   const manager = spec.kind === 'agy-release' ? 'agy' : 'npm';
   try {

@@ -36,13 +36,25 @@ class SessionModes {
   int get hashCode => Object.hash(preset, plan, agentPreset);
 }
 
-final _modesCache = Expando<
-  ({int epoch, int asOfSeq, String? basePreset, bool basePlan, int? lastSeq, String? preset, bool plan})
->('sessionModes');
+final _modesCache =
+    Expando<
+      ({
+        int epoch,
+        int asOfSeq,
+        String? basePreset,
+        String? baseAgentPreset,
+        bool basePlan,
+        int? lastSeq,
+        String? preset,
+        String? agentPreset,
+        bool plan,
+      })
+    >('sessionModes');
 
 /// Folds [projections] and the [events] logged after them.
 SessionModes foldSessionModes(SessionProjections projections, Iterable<SessionLogEvent> events) {
   final basePreset = projections.permissionPreset;
+  final baseAgentPreset = projections.agentPreset;
   final planValue = projections.values['plan'];
   final basePlan = planValue is Map && planValue['active'] == true;
   if (events is SessionLogView) {
@@ -52,9 +64,11 @@ SessionModes foldSessionModes(SessionProjections projections, Iterable<SessionLo
         cached.epoch == events.epoch &&
         cached.asOfSeq == projections.asOfSeq &&
         cached.basePreset == basePreset &&
+        cached.baseAgentPreset == baseAgentPreset &&
         cached.basePlan == basePlan;
     var preset = incremental ? cached.preset : basePreset;
     var plan = incremental ? cached.plan : basePlan;
+    var agentPreset = incremental ? cached.agentPreset : baseAgentPreset;
     var lastSeq = incremental ? cached.lastSeq : null;
     final fromSeq = lastSeq ?? projections.asOfSeq;
     for (final event in events.eventsAfter(fromSeq)) {
@@ -64,6 +78,8 @@ SessionModes foldSessionModes(SessionProjections projections, Iterable<SessionLo
           preset = next;
         case UnknownEvent(type: 'plan/mode', :final data):
           plan = data['active'] == true;
+        case UnknownEvent(type: 'agent-preset/selected', :final data):
+          agentPreset = data['agentPreset'] as String? ?? agentPreset;
         default:
           break;
       }
@@ -72,15 +88,18 @@ SessionModes foldSessionModes(SessionProjections projections, Iterable<SessionLo
       epoch: events.epoch,
       asOfSeq: projections.asOfSeq,
       basePreset: basePreset,
+      baseAgentPreset: baseAgentPreset,
       basePlan: basePlan,
       lastSeq: lastSeq,
       preset: preset,
+      agentPreset: agentPreset,
       plan: plan,
     );
-    return SessionModes(preset: preset, plan: plan, agentPreset: projections.agentPreset);
+    return SessionModes(preset: preset, plan: plan, agentPreset: agentPreset);
   }
   var preset = basePreset;
   var plan = basePlan;
+  var agentPreset = baseAgentPreset;
   for (final event in events) {
     if (event.seq <= projections.asOfSeq) continue;
     switch (event) {
@@ -88,11 +107,13 @@ SessionModes foldSessionModes(SessionProjections projections, Iterable<SessionLo
         preset = next;
       case UnknownEvent(type: 'plan/mode', :final data):
         plan = data['active'] == true;
+      case UnknownEvent(type: 'agent-preset/selected', :final data):
+        agentPreset = data['agentPreset'] as String? ?? agentPreset;
       default:
         break;
     }
   }
-  return SessionModes(preset: preset, plan: plan, agentPreset: projections.agentPreset);
+  return SessionModes(preset: preset, plan: plan, agentPreset: agentPreset);
 }
 
 /// [SessionModes] of an open conversation; recomputed whenever its log
@@ -100,7 +121,7 @@ SessionModes foldSessionModes(SessionProjections projections, Iterable<SessionLo
 /// afresh exactly when the log changes; the items also change with every
 /// streamed delta.
 final sessionModesProvider = Provider.autoDispose.family<SessionModes, String>((ref, sessionId) {
-  ref.watch(chatProvider(sessionId).select((s) => s.turns));
+  ref.watch(chatProvider(sessionId));
   final chat = ref.read(chatProvider(sessionId).notifier);
   return foldSessionModes(chat.projections, chat.events);
 });

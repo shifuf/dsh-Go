@@ -350,7 +350,20 @@ void main() {
     });
 
     testWidgets('the keys slide down evenly as it opens, no jump', (tester) async {
-      await screen(tester, const Size(390, 844));
+      final harness = ChatHarness(
+        session: 's1',
+        states: {'s1': _chat()},
+        newChatCatalogs: true,
+        agentPresets: const [AgentPresetInfo(id: 'standard', isDefault: true)],
+        extra: [sessionPanelsProvider.overrideWith2((id) => _Panels(id, SessionPanels.empty))],
+      );
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.reset);
+      mockClipboard(tester);
+      await tester.pumpWidget(testApp(const ChatScreen(), overrides: harness.overrides));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
       final key = find.byKey(const ValueKey('composer-model'));
       expect(tester.getSize(find.byType(Composer)).height, greaterThan(0));
       await tester.tap(find.byType(TextField));
