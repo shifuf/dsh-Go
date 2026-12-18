@@ -621,6 +621,9 @@ class RuntimeBridge {
     return map == null ? const RuntimeStatus.unknown() : RuntimeStatus.fromMap(map);
   }
 
+  Future<String> cloneGitHubRepository(String repository, String token) async =>
+      (await _methods.invokeMethod<String>('cloneGitHubRepository', {'repository': repository, 'token': token}))!;
+
   /// Serializes local bundled-skill IO with native rootfs activation/reset. A
   /// retired request can have completed an earlier file commit: no rollback is
   /// implied by [ManagedSkillInstallResponse.current] being false. Tokens stay

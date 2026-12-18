@@ -216,6 +216,7 @@
   "phoneStopFailed": "Couldn’t stop. Tap “Stop” on the floating bar or notification.",
   "phoneControlTitle": "Phone control",
   "phoneControlSubtitle": "Reads the screen and taps for you. Stop anytime.",
+  "phoneMonitorActive": "AI operating phone",
   "phoneControlWorking": "Operating your phone",
   "phoneControlTaskNoConfirmHint": "Confirmation skipped for this task · Pause or stop from the floating bar",
   "phoneControlFloatingBarHint": "Pause or stop from the floating bar",

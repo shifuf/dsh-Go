@@ -137,6 +137,7 @@ class BackgroundControl private constructor(context: Context) {
     private val root = RootStarter(app) { transportChanged("root") }
 
     private val mode: String get() = keep.mode
+    internal val selected: Boolean get() = mode != "off"
     @Volatile private var rootSelected = mode == "root"
     @Volatile private var channel: PrivilegedChannel? = null
     private val taskResource = BackgroundTaskSlot<BackgroundDisplay, PrivilegedChannel>(this)

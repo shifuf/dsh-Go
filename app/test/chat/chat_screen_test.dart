@@ -9,6 +9,7 @@ import 'package:dsh_app/runtime/runtime_bridge.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
 import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/chat_state.dart';
+import 'package:dsh_app/state/agent_hive_state.dart';
 import 'package:dsh_app/state/composer_quote.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
@@ -571,6 +572,21 @@ void main() {
   });
 
   group('conversation', () {
+    testWidgets('switching Agent stops the same session and keeps its transcript controller', (tester) async {
+      final harness = ChatHarness(session: 's1', states: {'s1': const ChatState(loading: false, running: true)});
+      await pumpScreen(tester, harness);
+      final chat = harness.controllers['s1']!;
+      await tester.tap(find.text('DeepSeek Harness'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Claude').last);
+      await pumpFrames(tester, 6);
+      expect(containerOf(tester).read(currentSessionProvider), 's1');
+      expect(harness.controllers['s1'], same(chat));
+      expect(chat.cancels, 1, reason: 'the active turn is paused before changing identity');
+      expect(containerOf(tester).read(conversationAgentProvider('s1')), ConversationAgent.claude);
+      expect(find.text(hiveModelLabel), findsOneWidget);
+    });
+
     testWidgets('approval card answers through the controller', (tester) async {
       final harness = ChatHarness(session: 's1', states: {'s1': conversationState()});
       await pumpScreen(tester, harness);

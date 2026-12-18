@@ -127,25 +127,25 @@ void main() {
       expect(find.text(zh.harmonyVoiceLocalLine), findsNothing);
     });
 
-    testWidgets('朗读, 实时字幕 on the system recognizer and 通话 are there; DeepSeek and a cloud service still listen', (tester) async {
+    testWidgets('朗读, 实时字幕 on the system recognizer are there; DeepSeek and a cloud service still listen', (tester) async {
       await page(tester, 'ohos', height: 4000);
       expect(find.byKey(const ValueKey('speech-voice')), findsOneWidget);
       expect(find.text(zh.speechLiveSection), findsOneWidget);
       expect(find.byKey(const ValueKey('live-system-card')), findsOneWidget);
       expect(find.byKey(const ValueKey('live-model-card')), findsNothing);
       expect(find.text(zh.speechLiveSystemFooter), findsOneWidget);
-      expect(find.byKey(const ValueKey('speech-call-barge-in')), findsOneWidget);
-      expect(find.byKey(const ValueKey('speech-call-background')), findsOneWidget);
+      expect(find.byKey(const ValueKey('speech-call-barge-in')), findsNothing);
+      expect(find.byKey(const ValueKey('speech-call-background')), findsNothing);
       expect(find.byKey(const ValueKey('voice-mode-deepseek')), findsOneWidget);
       expect(find.byKey(const ValueKey('voice-mode-cloud')), findsOneWidget);
     });
 
-    testWidgets('on Android 朗读 and 通话 stay', (tester) async {
+    testWidgets('Android keeps 朗读 and removes call settings', (tester) async {
       await page(tester, 'android', height: 4000);
       expect(find.byKey(const ValueKey('speech-voice')), findsOneWidget);
       expect(find.text(zh.speechLiveSection), findsOneWidget);
-      expect(find.byKey(const ValueKey('speech-call-barge-in')), findsOneWidget);
-      expect(find.byKey(const ValueKey('speech-call-background')), findsOneWidget);
+      expect(find.byKey(const ValueKey('speech-call-barge-in')), findsNothing);
+      expect(find.byKey(const ValueKey('speech-call-background')), findsNothing);
     });
 
     test('a mode saved for a remote host is automatic on its own engine', () {

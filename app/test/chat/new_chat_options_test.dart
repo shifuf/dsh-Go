@@ -5,11 +5,12 @@
 
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/models_state.dart' show pendingModelProvider;
+import 'package:dsh_app/state/agent_hive_state.dart';
 import 'package:dsh_app/state/new_chat_modes.dart';
 import 'package:dsh_app/state/features_state.dart' show PermissionOption, PermissionState, agentPresetsProvider;
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/empty_actions.dart';
-import 'package:dsh_app/ui/chat/model_sheet.dart' show ModelChip;
+import 'package:dsh_app/ui/chat/agent_hive_controls.dart' show HiveModelPill;
 import 'package:dsh_app/ui/chat/new_chat_options.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -99,7 +100,7 @@ void main() {
     await _pump(tester, ChatHarness(newChatCatalogs: true), host);
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('new-chat-preset')), findsOneWidget);
-    expect(find.text('标准模式'), findsOneWidget);
+    expect(find.text('标准模式'), findsWidgets);
     expect(find.text('工作区内修改'), findsOneWidget);
 
     await tester.tap(find.text('标准模式'));
@@ -107,6 +108,36 @@ void main() {
     expect(find.text('这次对话的预设'), findsOneWidget);
     expect(find.text('极简模式'), findsOneWidget);
     expect(find.text('Companion'), findsNothing);
+  });
+
+  testWidgets('the composer exposes model and Agent selectors while typing', (tester) async {
+    final host = _Host();
+    await _pump(
+      tester,
+      ChatHarness(
+        newChatCatalogs: true,
+        agentPresets: const [
+          AgentPresetInfo(id: 'standard', isDefault: true),
+          AgentPresetInfo(id: 'minimal'),
+        ],
+      ),
+      host,
+    );
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(find.text('GPT-6.1 Sol Jihe · 自建 -国内服务器'), findsOneWidget);
+    expect(find.text('DeepSeek Harness ▾'), findsOneWidget);
+    await tester.tap(find.text('DeepSeek Harness ▾'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Claude').last);
+    await tester.pump();
+    expect(find.text('Claude ▾'), findsOneWidget);
+    expect(_container(tester).read(newChatAgentProvider), ConversationAgent.claude);
+    await tester.tap(find.byKey(const ValueKey('composer-agent-preset')));
+    await pumpFrames(tester, 6);
+    expect(find.text('这次对话的预设'), findsOneWidget);
+    expect(find.byKey(const ValueKey('agent-preset-minimal')), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('a pick holds until the first send, which applies it before the prompt', (tester) async {
@@ -253,26 +284,15 @@ void main() {
     expect(harness.controllers['fresh']!.sent, ['你好']);
   });
 
-  testWidgets('the model is picked from the header before typing and goes with the first message', (tester) async {
+  testWidgets('the new-chat model is fixed to the Hive route', (tester) async {
     final host = _Host();
     final harness = ChatHarness(created: 'fresh', newChatCatalogs: true);
     await _pump(tester, harness, host);
-    // On a phone too: the new chat's header has room for the model chip.
-    expect(find.byType(ModelChip), findsOneWidget);
-    expect(find.byKey(const ValueKey('new-chat-model')), findsNothing);
-
-    await tester.tap(find.byType(ModelChip));
-    await pumpFrames(tester, 6);
-    expect(find.text('选择模型'), findsOneWidget);
-    await tester.tap(find.text('V41 Flash'));
-    await pumpFrames(tester, 2);
-    expect(_container(tester).read(pendingModelProvider)?.model, 'deepseek-flash');
-    await tester.tapAt(const Offset(20, 120)); // dismiss the sheet
-    await pumpFrames(tester, 4);
-    expect(find.descendant(of: find.byType(ModelChip), matching: find.textContaining('V41 Flash')), findsOneWidget);
+    expect(find.byType(HiveModelPill), findsOneWidget);
+    expect(find.text('GPT-6.1 Sol Jihe · 自建 -国内服务器'), findsOneWidget);
 
     await _send(tester, '你好');
-    expect(harness.controllers['fresh']!.models.single.model, 'deepseek-flash');
+    expect(harness.controllers['fresh']!.models.single, hiveModelSelection);
     expect(harness.controllers['fresh']!.sent, ['你好']);
   });
 

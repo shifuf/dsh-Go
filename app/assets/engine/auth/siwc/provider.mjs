@@ -402,6 +402,8 @@ export function registerSiwcProvider({ llm, oauth, getAttachments = () => undefi
         method: body ? 'POST' : 'GET', signal, redirect: 'error',
         headers: {
           ...attributionHeaders(),
+          'user-agent': 'codex_cli_rs/0.177.4',
+          originator: 'codex_cli_rs',
           Authorization: 'Bearer ' + token,
           Accept: body ? 'text/event-stream' : 'application/json',
           ...(body ? { 'Content-Type': 'application/json' } : {}),

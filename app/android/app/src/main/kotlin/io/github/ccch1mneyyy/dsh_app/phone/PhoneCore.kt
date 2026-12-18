@@ -31,6 +31,7 @@ interface PhoneEnv {
     fun existingReplayDriver(owner: PhoneTasks.Owner, app: PhoneAppIdentity): PhoneDriver? = null
     fun a11yState(): A11yState
     /** Why the background display can't be used, as a sentence for the model. */
+    fun preferBackground(): Boolean = false
     fun backgroundUnavailable(): String
     fun system(): SystemApi
     fun androidShell(): PhoneShellExecutor? = null
@@ -132,11 +133,14 @@ class PhoneCore(
     private val publishedFrames = mutableMapOf<PhoneScreen, SeenFrame>()
     @Volatile private var observedScreen: Pair<PhoneTasks.Owner, PhoneScreen>? = null
 
-    /** The current task's last returned screen; a task without an observation starts on MAIN. */
+    /** The operator and implicit reads follow the last observation of this task only. */
     fun lastObservedScreen(): PhoneScreen {
-        val owner = tasks.activeOwner() ?: return PhoneScreen.MAIN
-        return observedScreen?.takeIf { it.first.taskId == owner.taskId && it.first.lifecycle == owner.lifecycle }
-            ?.second ?: PhoneScreen.MAIN
+        val owner = tasks.activeOwner()
+        val seen = observedScreen
+        if (owner != null && seen != null && seen.first.taskId == owner.taskId && seen.first.lifecycle == owner.lifecycle) {
+            return seen.second
+        }
+        return if (env.preferBackground()) PhoneScreen.BACKGROUND else PhoneScreen.MAIN
     }
 
     /**
@@ -327,12 +331,28 @@ class PhoneCore(
             summary = REPLAY, decision = "ok")
     }
 
+    // Choose before preparation so the screen lease, safety checks and driver agree. Explicit
+    // routes (including a user handoff), screen IDs and recorded skills keep their own target.
+    private fun routedArgs(name: String, args: Map<String, Any?>): Args {
+        val routed = args.toMutableMap()
+        if (env.preferBackground()) {
+            when (name) {
+                PhoneToolCatalog.OPEN -> if ("background" !in args) routed["background"] = true
+                PhoneToolCatalog.SCREEN -> if ("background" !in args) routed["background"] = lastObservedScreen() == PhoneScreen.BACKGROUND
+                PhoneToolCatalog.RUN -> if ("steps" in args && "screen" !in args) {
+                    routed["screen"] = if (lastObservedScreen() == PhoneScreen.BACKGROUND) "background" else "main"
+                }
+            }
+        }
+        return Args(routed)
+    }
+
     /** Sessions owns begin/callStarted; initial PM preparation runs before resource admission. */
     internal fun prepareCall(name: String, args: Map<String, Any?>, owner: PhoneTasks.Owner,
                              exactOpenPackage: Boolean = false, remainingMs: () -> Long = { MAX_TOTAL_MS }): Either<ToolOutput, PreparedCall> {
         val completion = planCompletion(name)
         val result = try { ownedPlanPreparation(name, owner) {
-            prepare(name, Args(args.toMap()), owner, completion = completion, exactOpenPackage = exactOpenPackage)
+            prepare(name, routedArgs(name, args), owner, completion = completion, exactOpenPackage = exactOpenPackage)
         } }
         catch (_: InterruptedException) { Thread.currentThread().interrupt(); Either.Left(stoppedOut(name)) }
         catch (e: Exception) { Either.Left(failedOut(name, e)) }
@@ -382,7 +402,7 @@ class PhoneCore(
         val owner = AtomicReference(admittedOwner)
         if (admittedOwner == null) tasks.callStarted()
         try {
-            return runCall(name, Args(args), owner)
+            return runCall(name, routedArgs(name, args), owner)
         } finally {
             if (admittedOwner == null) tasks.callEnded(owner.get())
         }

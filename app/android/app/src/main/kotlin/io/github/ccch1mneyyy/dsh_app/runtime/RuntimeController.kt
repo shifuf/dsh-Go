@@ -490,6 +490,23 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         app.startService(intent)
     }
 
+    internal fun cloneGitHubRepository(repo: String, credential: String, done: (String?, String?) -> Unit) {
+        val generation = runGen
+        fun current() = phase == Phase.RUNNING && !runSafe && runGen == generation && stopGen < generation && !resetting
+        kotlin.concurrent.thread(name = "github-clone") {
+            val error = try {
+                if (!current()) "runtime_unavailable"
+                else GitHubClone.run(app, manifest, installer.rootfs, repo, credential, ::current)
+            } catch (_: Exception) {
+                "github_clone_failed"
+            }
+            main.post {
+                if (error != null || !current()) done(null, error ?: "runtime_unavailable")
+                else done("/root/workspace/github/$repo", null)
+            }
+        }
+    }
+
     /** Private bundled-skill transaction; never falls back to a different executor/root. */
     internal fun installManagedSkill(owner: ManagedSkillOwner, raw: Any?, onDone: (Map<String, Any?>) -> Unit) {
         val request = ManagedSkillRequest.parse(raw)

@@ -38,11 +38,9 @@ import kotlin.math.roundToInt
  * view-only picture of the background screen in the island's dark frame, what DSH does under it,
  * 暂停 (held a second: 停止) and 回到 DSH Go. A beam runs round it while DSH works.
  *
- * It rests against the left or right side at a height the person chose (kept across tasks), in
- * one of two sizes: a tap on the picture switches them. The key in the picture's corner minimises
- * it to a ball at the same side and height (the app's icon, the beam round it while DSH works); a
- * tap on the ball brings the window back. Only the person minimises it, never a timer, and each task
- * starts with the picture. While minimised no frames are taken.
+ * Like agent-vscreen's Overlay and Eta's AgentOverlayCapsule / VirtualDisplayStageCard,
+ * keep only a compact status pill until the user opens the aspect-fitted live view.
+ * While minimised no frames are taken.
  * Dragged, either form follows the finger and settles on the nearer side (or the side it was flung to). Its own TYPE_ACCESSIBILITY_OVERLAY window,
  * never focusable; it keeps the screen on like the capsule (the task stops if the screen goes off).
  *
@@ -59,7 +57,7 @@ internal class OverlayScreen(
     class Strings(
         val pause: String, val resume: String, val stop: String, val back: String,
         val view: String, val separator: String,
-        val minimize: String, val restore: String,
+        val active: String, val minimize: String, val restore: String,
     )
 
     interface Actions {
@@ -75,12 +73,11 @@ internal class OverlayScreen(
 
     private val prefs = OverlayPrefs.prefs(ctx)
     private var side = if (prefs.getString(K_SIDE, null) == "left") Side.LEFT else Side.RIGHT
-    private var fraction = prefs.getFloat(K_Y, ScreenWindow.CENTRE)
+    private var fraction = prefs.getFloat(K_Y, 0f)
     private var large = prefs.getBoolean(K_LARGE, false)
-    /** Only the person minimises it (最小化), never a timer; each task starts with the picture. */
-    private var minimized = false
+    private var minimized = true
 
-    /** Shown as the ball: the picture is away and takes no frames. */
+    /** Collapsed windows have no preview subscription. */
     val isMinimized: Boolean get() = minimized
 
     /** Height ÷ width of the background screen, from its frames. */
@@ -95,10 +92,17 @@ internal class OverlayScreen(
     private val edge = ctx.dp(CapsuleMetrics.EDGE_DP)
     private val ballPx = ctx.dp(OverlayBall.BALL_DP)
 
+    private val statusPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = c.ink
+        textSize = ctx.dpf(12f)
+        isFakeBoldText = true
+    }
+    private val pillWidth = ballPx + statusPaint.measureText(strings.active).roundToInt() + ctx.dp(14)
+
     // ---- views -----------------------------------------------------------------------------------
 
     private val image = ImageView(ctx).apply {
-        scaleType = ImageView.ScaleType.FIT_XY
+        scaleType = ImageView.ScaleType.FIT_CENTER
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
@@ -137,7 +141,7 @@ internal class OverlayScreen(
         viewport.addView(it, FrameLayout.LayoutParams(ctx.dp(MIN_KEY_DP), ctx.dp(MIN_KEY_DP), Gravity.TOP or Gravity.END))
     }
 
-    /** The window minimised: a ball with the app's icon, the beam round it while DSH works. */
+    /** Keep the status visible while the live image is hidden. */
     private val mini = object : View(ctx) {
         private val painter = SurfacePainter(ctx)
         private val mark = MarkPainter(ctx)
@@ -162,9 +166,9 @@ internal class OverlayScreen(
         init {
             isClickable = true
             isFocusable = true
-            contentDescription = strings.restore
+            contentDescription = "${strings.active}. ${strings.restore}"
             outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) = outline.setOval(0, 0, view.width, view.height)
+                override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, view.height / 2f)
             }
             softShadow(c, 5f)
             setOnClickListener { setMinimized(false) }
@@ -201,8 +205,11 @@ internal class OverlayScreen(
 
         override fun onDraw(canvas: Canvas) {
             rect.set(0f, 0f, width.toFloat(), height.toFloat())
-            val r = width / 2f
+            val r = height / 2f
+            val baseline = r - (statusPaint.ascent() + statusPaint.descent()) / 2
             painter.draw(canvas, rect, r, c)
+            val status = state?.takeIf { it.paused || it.stopped }?.line ?: strings.active
+            canvas.drawText(status, ballPx.toFloat(), baseline, statusPaint)
             val app = icon
             if (app != null) {
                 val s = ctx.dpf(MarkView.ICON_DP)
@@ -333,7 +340,7 @@ internal class OverlayScreen(
         clipChildren = false
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         addView(surface, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT))
-        addView(mini, FrameLayout.LayoutParams(ballPx, ballPx))
+        addView(mini, FrameLayout.LayoutParams(pillWidth, ballPx))
     }
 
     val params = WindowManager.LayoutParams(
@@ -366,7 +373,7 @@ internal class OverlayScreen(
                 f.alpha = 0f
                 f.scaleX = 0.92f
                 f.scaleY = 0.92f
-                f.pivotX = if (minimized) ballPx / 2f else if (side == Side.RIGHT) surfaceW().toFloat() else 0f
+                f.pivotX = if (minimized) pillWidth / 2f else if (side == Side.RIGHT) surfaceW().toFloat() else 0f
                 f.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(OverlayMotion.glide).start()
             }
             true
@@ -437,7 +444,7 @@ internal class OverlayScreen(
             update()
         }
         if (!attached || !OverlayMotion.on()) { swap(); return }
-        from.pivotX = if (from === mini) ballPx / 2f else if (side == Side.RIGHT) surfaceW().toFloat() else 0f
+        from.pivotX = if (from === mini) pillWidth / 2f else if (side == Side.RIGHT) surfaceW().toFloat() else 0f
         from.pivotY = from.height / 2f
         from.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setDuration(150).setInterpolator(OverlayMotion.emphasized).withEndAction {
             if (removing) return@withEndAction
@@ -445,7 +452,7 @@ internal class OverlayScreen(
             to.alpha = 0f
             to.scaleX = 0.7f
             to.scaleY = 0.7f
-            to.pivotX = if (to === mini) ballPx / 2f else if (side == Side.RIGHT) surfaceW().toFloat() else 0f
+            to.pivotX = if (to === mini) pillWidth / 2f else if (side == Side.RIGHT) surfaceW().toFloat() else 0f
             to.pivotY = if (to === mini) ballPx / 2f else (viewH() + frame + footerH) / 2f
             to.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(240).setInterpolator(OverlayMotion.glide).start()
         }.start()
@@ -496,6 +503,7 @@ internal class OverlayScreen(
         mini.beam.running = s.look == MarkLook.RUNNING
         mini.look = s.look
         mini.icon = s.icon
+        mini.contentDescription = "${if (s.paused || s.stopped) s.line else strings.active}. ${strings.restore}"
         minKey.visibility = if (s.stopped) View.GONE else View.VISIBLE
     }
 
@@ -568,7 +576,7 @@ internal class OverlayScreen(
     /** Size and place from [side], [fraction] and the picture's size (or the ball's, minimised). */
     private fun fit() {
         resizeViewport()
-        val w = if (minimized) ballPx + 2 * pad else surfaceW() + 2 * pad
+        val w = if (minimized) pillWidth + 2 * pad else surfaceW() + 2 * pad
         val h = if (minimized) ballPx + 2 * pad else viewH() + frame + footerH + 2 * pad
         val a = area()
         params.width = w

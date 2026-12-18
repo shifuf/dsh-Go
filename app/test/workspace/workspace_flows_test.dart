@@ -5,9 +5,12 @@
 
 import 'dart:ui' show Tristate;
 
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/pull_request/pull_request_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
+import 'package:dsh_app/state/workshop_account_state.dart';
 import 'package:dsh_app/state/workspaces_state.dart';
 import 'package:dsh_app/ui/common/breadcrumb_row.dart';
 import 'package:dsh_app/ui/common/list_page_row.dart';
@@ -20,9 +23,12 @@ import 'package:dsh_app/ui/workspace/workspace_switcher.dart';
 import 'package:dsh_app/ui/workspace/workspaces_page.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../shell/golden_harness.dart';
@@ -52,6 +58,15 @@ class _LateWorkspaces extends WorkspacesController {
   );
 }
 
+class _SignedIn extends WorkshopAccountController {
+  @override
+  WorkshopAccountState build() => const WorkshopAccountState(
+    phase: WorkshopAccountPhase.signedIn,
+    login: 'octo',
+    credential: WorkshopAccountCredential('fixture'),
+  );
+}
+
 class _RemoteHost extends ActiveHostController {
   _RemoteHost(this.id);
   final String id;
@@ -73,6 +88,36 @@ Future<void> _openSwitcher(WidgetTester tester) async {
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('GitHub clone registers and selects a local workspace', (tester) async {
+    final host = sampleWorkspaceHost();
+    const path = '/root/workspace/github/octo/example';
+    const channel = MethodChannel('dsh/runtime');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'cloneGitHubRepository') return null;
+      expect(call.arguments['repository'], 'octo/example');
+      host.folders.add(path);
+      return path;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final container = await _pump(tester, const WorkspacesPage(), [
+      ..._live(host),
+      operatingSystemProvider.overrideWithValue('android'),
+      pullRequestAccountProvider.overrideWith(_SignedIn.new),
+      gitHubHttpClientProvider.overrideWithValue(MockClient((request) async {
+        expect(request.url.path, '/user/repos');
+        return http.Response('[{"full_name":"octo/example","private":true}]', 200);
+      })),
+    ]);
+    await tester.tap(find.text('GitHub 项目'));
+    await _settle(tester);
+    expect(find.text('octo/example'), findsOneWidget);
+    await tester.tap(find.byTooltip('克隆到工作区'));
+    await _settle(tester);
+    final cloned = host.workspaces.singleWhere((workspace) => workspace['path'] == path);
+    expect(container.read(workspacePrefsProvider).selected, cloned['workspaceId']);
+  });
 
   group('drawer', () {
     testWidgets('the switcher filters the list; 全部对话 shows everything again', (tester) async {

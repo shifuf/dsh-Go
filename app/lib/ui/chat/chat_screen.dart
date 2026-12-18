@@ -28,7 +28,8 @@ import '../../speech/read_aloud.dart';
 import '../../speech/voice_cloud.dart';
 import '../../state/android_features.dart';
 import '../../state/account_state.dart';
-import '../speech/voice_call_page.dart';
+import '../../state/agent_hive_state.dart';
+import '../phone/phone_monitor.dart';
 import '../../state/streaming_asr_state.dart';
 import '../../state/streaming_pcm_state.dart';
 import '../../voice/live_words.dart';
@@ -108,6 +109,8 @@ import 'balance_widgets.dart';
 import 'chat_header.dart';
 import 'chat_list.dart';
 import 'composer.dart';
+import 'agent_preset_pill.dart';
+import 'agent_hive_controls.dart';
 import 'composer_toast.dart';
 import 'dock/chat_dock.dart';
 import 'dock/dock_stack.dart';
@@ -121,7 +124,6 @@ import 'media/media_format.dart' show chatTitleShown;
 import 'mention/mention_controller.dart';
 import 'mention/mention_picker.dart';
 import 'mention/mention_text_controller.dart';
-import 'model_sheet.dart';
 import 'run_info.dart';
 import 'slash_palette.dart';
 import 'trajectory_sheet.dart';
@@ -252,6 +254,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final inset = View.of(context).viewInsets.bottom;
     final hidden = (_keyboardInset ?? 0) > 0 && inset == 0;
     _keyboardInset = inset;
+    if (mounted) setState(() {});
     if (hidden && (_interactionRoute?.isCurrent ?? true)) _dismissSlashPalette();
   }
 
@@ -694,9 +697,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
 
   /// The open session, or a new one (create → select → apply the model picked
   /// on the new-chat screen). Null when it could not be created.
-  /// [onCreated]: the session this call made, once it is selected, even when its
-  /// picks then fail to apply and null comes back.
-  Future<String?> _ensureSession({required bool Function() isCurrent, void Function(String id)? onCreated}) async {
+  Future<String?> _ensureSession({required bool Function() isCurrent}) async {
     if (!isCurrent()) return null;
     final current = ref.read(currentSessionProvider);
     if (current != null) {
@@ -748,14 +749,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       final setup = OwedSetup(
         preset: newChatPresetToApply(ref.read(agentPresetsProvider).value, pendingModes.preset),
         permission: newChatPermissionToApply(ref.read(permissionStateProvider(null)).value, pendingModes.permission),
-        model: ref.read(pendingModelProvider),
+        model: hiveModelSelection,
       );
       _draftKey = sessionId;
       _saveDraft();
       if (!ownsCreation() || _draftKey != sessionId) return null;
       ref.read(currentSessionProvider.notifier).select(sessionId);
       if (!ownsCreation() || _draftKey != sessionId || ref.read(currentSessionProvider) != sessionId) return null;
-      onCreated?.call(sessionId);
+      ref.read(conversationAgentProvider(sessionId).notifier).select(ref.read(newChatAgentProvider));
       ref.read(composerQuoteProvider.notifier).move('new', sessionId);
       ref.read(generateModeProvider.notifier).move('new', sessionId);
       if (!ownsCreation() || _draftKey != sessionId) return null;
@@ -1289,12 +1290,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         files: canStageFiles(ref.read(activeConnectionProvider).value, ref.read(activeHostProvider)),
         sessionId: ref.read(currentSessionProvider),
         generate: ref.read(mediaPluginProvider) != MediaPluginState.absent,
-        call: true,
       );
-      if (choice is CallChoice) {
-        if (ownsDraft() && mounted) await _startCall(ownsDraft);
-        return;
-      }
       if (choice is GenerateChoice) {
         if (ownsDraft()) _enterGenerate();
         return;
@@ -1660,7 +1656,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
           case 'new':
             ref.read(currentSessionProvider.notifier).select(null);
           case 'model':
-            await _showModelSheet();
+            _toast(hiveModelLabel);
           case 'features':
             await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const AllFeaturesPage()));
           case 'export':
@@ -1702,51 +1698,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     showUsageSheet(context, sessionId: sessionId, model: model, speed: speedFigure(tracesTokensPerSecond(turns)));
   }
 
-  /// The header's 语音通话 key: a call with the conversation on screen.
-  void _callFromHeader() {
-    Feel.tick();
-    final scope = _draftScope;
-    unawaited(_startCall(() => mounted && identical(_draftScope, scope)));
-  }
-
-  /// 「语音通话」 with this conversation (a new chat gets its conversation
-  /// with the first thing said); [ownsDraft]: still the conversation it was asked from.
-  Future<void> _startCall(bool Function() ownsDraft) async {
-    final host = ref.read(activeHostProvider);
-    // Dictation gives the microphone back first (what it heard so far goes, as on a draft switch).
-    await _voice.cancel();
-    if (!mounted || !ownsDraft() || ref.read(activeHostProvider) != host) return;
-    final sessionId = ref.read(currentSessionProvider);
-    final listed = sessionId == null ? null : ref.read(chatProvider(sessionId)).title;
-    final title = listed != null && listed.trim().isNotEmpty ? chatTitleShown(listed.trim()) : appL10n.commonNewChat;
-    // The call stays with the conversation it began in, whatever is opened meanwhile.
-    var pinned = sessionId;
-    unawaited(
-      openChatCall(
-        context,
-        title: title,
-        session: () async {
-          // Another host now: its conversation of the same id is not this call's.
-          if (!mounted || ref.read(activeHostProvider) != host) return null;
-          final id = pinned;
-          if (id == null) {
-            // Begun on the new-chat screen: another conversation opened since is not this call's.
-            if (ref.read(currentSessionProvider) != null) return null;
-            String? created;
-            final made = await _ensureSession(isCurrent: () => mounted, onCreated: (id) => created = id);
-            // Made but its picks failed to apply: still this call's, the next line retries them.
-            pinned = made ?? created;
-            return made;
-          }
-          // Picks it still owes (a failed apply on the new-chat screen) are settled before it is spoken to.
-          final owed = ref.read(owedSetupsProvider.notifier).of(host, id);
-          if (owed != null && !await _applyOwedSetup(host, id, owed, () => mounted)) return null;
-          return id;
-        },
-      ),
-    );
-  }
-
   /// The stop key; what waits in the inbox goes right away (see
   /// [ChatController.cancel]).
   Future<void> _stop() async {
@@ -1777,51 +1728,43 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     _focus.requestFocus();
   }
 
-  Future<void> _showModelSheet() {
-    final sessionId = ref.read(currentSessionProvider);
-    final selection = sessionId == null ? ref.read(pendingModelProvider) : ref.read(chatProvider(sessionId)).model;
-    return showModelSheet(
-      context,
-      current: selection ?? ref.read(currentModelCatalogProvider)?.defaultSelection,
-      onSelected: _modelTarget(),
-    );
-  }
-
-  /// 「换模型」 after the engine refused the model. DSH follows the official
-  /// model listing, so the catalog read earlier may be stale: read it again.
-  void _switchModel() {
-    ref.invalidate(modelCatalogProvider);
-    unawaited(_showModelSheet());
-  }
-
-  /// Where a model picked in a sheet opened now goes: the conversation open
-  /// now (with none, the next new chat), on this host. The sheet can outlive
-  /// that — the conversation deleted on the host while the catalog is read
-  /// again, another conversation or host chosen — and a pick then goes to
-  /// neither, rather than to whatever is open by then.
-  ValueChanged<ModelSelection> _modelTarget() {
+  Future<void> _selectAgentPreset(String sessionId, String preset) async {
+    final connection = ref.read(activeConnectionProvider).value;
+    if (connection == null || ref.read(currentSessionProvider) != sessionId) return;
     final scope = ref.read(modelSelectionScopeProvider);
-    final client = ref.read(activeConnectionProvider).value?.client;
-    final generation = client?.mux.generation;
-    final sessionId = ref.read(currentSessionProvider);
-    return (selection) {
+    try {
+      await connection.client.selectAgentPreset(sessionId, preset);
       if (!mounted ||
-          client == null ||
-          !_sameConnection(client, generation) ||
-          ref.read(activeConnectionProvider).isLoading ||
-          ref.read(activeConnectionProvider).hasError ||
-          !identical(ref.read(modelSelectionScopeProvider), scope) ||
-          ref.read(currentSessionProvider) != sessionId) {
+          ref.read(currentSessionProvider) != sessionId ||
+          !identical(ref.read(modelSelectionScopeProvider), scope)) {
         return;
       }
-      if (sessionId == null) {
-        ref.read(pendingModelProvider.notifier).select(selection);
-      } else {
-        // A newer pick replaces a model still owed from the new-chat screen.
-        ref.read(owedSetupsProvider.notifier).dropModel(ref.read(activeHostProvider), sessionId);
-        ref.read(chatProvider(sessionId).notifier).setModel(selection);
+      showBriefNotice(context, preset);
+    } catch (error) {
+      if (mounted) showBriefNotice(context, chatErrorText(error, action: appL10n.featuresAgentPresets));
+    }
+  }
+
+  Future<void> _switchConversationAgent(String sessionId, ConversationAgent agent) async {
+    if (ref.read(currentSessionProvider) != sessionId) return;
+    final connection = ref.read(activeConnectionProvider).value;
+    if (connection == null) return;
+    final scope = ref.read(modelSelectionScopeProvider);
+    try {
+      if (ref.read(chatProvider(sessionId)).running) {
+        await ref.read(chatProvider(sessionId).notifier).cancel();
       }
-    };
+      if (!mounted ||
+          ref.read(currentSessionProvider) != sessionId ||
+          !identical(ref.read(modelSelectionScopeProvider), scope)) return;
+      if (!await ref.read(chatProvider(sessionId).notifier).setModel(hiveModelSelection)) return;
+      if (!mounted ||
+          ref.read(currentSessionProvider) != sessionId ||
+          !identical(ref.read(modelSelectionScopeProvider), scope)) return;
+      ref.read(conversationAgentProvider(sessionId).notifier).select(agent);
+    } catch (error) {
+      if (mounted) showBriefNotice(context, chatErrorText(error, action: '切换 Agent'));
+    }
   }
 
   @override
@@ -1902,6 +1845,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                 model: s.model,
                 error: s.error,
                 syncError: s.syncError,
+                loading: s.loading,
+                turns: s.turns,
                 defaultModelSaveFailed: s.defaultModelSaveFailed,
                 notice: s.notice,
                 autoApprove: s.autoApprove,
@@ -1913,7 +1858,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         : ref.watch(
             sessionsProvider.select((async) => async.value?.where((s) => s.sessionId == sessionId).firstOrNull?.title),
           );
-    final pendingModel = ref.watch(pendingModelProvider);
     final newFolder = sessionId == null
         ? ref.watch(drawerViewProvider).byId(ref.watch(pendingSessionFolderProvider))
         : null;
@@ -2252,7 +2196,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                       onResend: _resend,
                                       onQuote: readOnly ? null : (passage) => _quote(sessionId, passage),
                                       onToast: _composerToast,
-                                      onSwitchModel: readOnly ? null : _switchModel,
+                                      onSwitchModel: null,
                                     ),
                                   ),
                                 ),
@@ -2343,7 +2287,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                 Feel.tick();
                                 ref.read(currentSessionProvider.notifier).select(null);
                               },
-                        onCall: isChild ? null : _callFromHeader,
+                        phoneMonitor: local && ref.watch(operatingSystemProvider) == 'android'
+                            ? const PhoneMonitorButton()
+                            : null,
                         // The title pill opens the whole session's details (on a
                         // wide window it folds and unfolds the panel beside us).
                         onTitleTap: sessionId == null
@@ -2356,11 +2302,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                         // once there is an engine to send to.
                         trailing: narrow && (sessionId != null || !connected)
                             ? null
-                            : ModelChip(
-                                selection: sessionId == null ? pendingModel : chat?.model,
-                                onSelected: _modelTarget(),
-                                grouped: true,
-                              ),
+                            : const HiveModelPill(),
                       ),
                     ),
                   ),
@@ -2730,10 +2672,43 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                         ),
                                         keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
                                         footer: _composerOpens(context) && !isChild
-                                            ? ComposerModelPill(
-                                                selection: sessionId == null ? pendingModel : chat?.model,
-                                                onSelected: _modelTarget(),
-                                              )
+                                            ? ListenableBuilder(
+                                                listenable: _focus,
+                                                builder: (context, child) => _focus.hasFocus ? child! : const SizedBox.shrink(),
+                                                child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  const HiveModelPill(),
+                                                  const SizedBox(width: 6),
+                                                  if (sessionId != null)
+                                                    ConversationAgentPill(
+                                                      sessionId: sessionId,
+                                                      enabled: connected && !(chat?.loading ?? true),
+                                                      onSelected: (agent) => unawaited(_switchConversationAgent(sessionId, agent)),
+                                                    )
+                                                  else
+                                                    PopupMenuButton<ConversationAgent>(
+                                                      tooltip: '选择 Agent',
+                                                      onSelected: (agent) =>
+                                                          ref.read(newChatAgentProvider.notifier).select(agent),
+                                                      itemBuilder: (context) => [
+                                                        for (final agent in ConversationAgent.values)
+                                                          PopupMenuItem(value: agent, child: Text(agent.label)),
+                                                      ],
+                                                      child: Text('${ref.watch(newChatAgentProvider).label} ▾'),
+                                                    ),
+                                                  if (sessionId == null) ...[
+                                                    const SizedBox(width: 6),
+                                                    ComposerAgentPresetPill(
+                                                      selected: ref.watch(pendingNewChatModesProvider).preset,
+                                                      onSelected: (preset) => ref
+                                                          .read(pendingNewChatModesProvider.notifier)
+                                                          .selectPreset(preset),
+                                                    ),
+                                                  ],
+                                                ],
+                                              ),
+                                            )
                                             : null,
                                         tray: ComposerTrayStack.maybe(
                                           quote: switch (quote) {

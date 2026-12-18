@@ -114,6 +114,13 @@ class RuntimePlugin :
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "getStatus" -> result.success(controller.status())
+            "cloneGitHubRepository" -> {
+                val repo = call.argument<String>("repository").orEmpty()
+                val token = call.argument<String>("token").orEmpty()
+                controller.cloneGitHubRepository(repo, token) { path, error ->
+                    if (error == null) result.success(path) else result.error(error, null, null)
+                }
+            }
             "publishDiagnostics" -> {
                 val markdown = call.argument<String>("markdown")
                 val manual = call.argument<Any?>("manual") == true

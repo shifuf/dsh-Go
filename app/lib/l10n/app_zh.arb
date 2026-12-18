@@ -5277,7 +5277,7 @@
   "engineProvidersSigningIn": "正在登录…",
   "engineProvidersSignInOrKey": "登录账号或填写 API Key",
   "engineProvidersOfficial": "官方",
-  "engineProvidersChatGptOfficial": "ChatGPT 官方订阅",
+  "engineProvidersChatGptOfficial": "Codex · ChatGPT 官方订阅",
   "engineSubscriptionReconnectAccount": "登录原账号",
   "engineSubscriptionUseAnotherAccount": "使用其他账号",
   "engineSubscriptionPlanNotEnabled": "此授权无法使用 ChatGPT 订阅模型。",
@@ -8719,6 +8719,7 @@
   "phoneStopFailed": "没能停止，可以点悬浮条或通知上的「停止」",
   "phoneControlTitle": "手机操控",
   "phoneControlSubtitle": "看屏幕、帮你点按，随时可以停",
+  "phoneMonitorActive": "AI 正在操作手机",
   "phoneControlWorking": "正在操作手机",
   "phoneControlTaskNoConfirmHint": "本任务免确认 · 悬浮条上也能暂停或停止",
   "phoneControlFloatingBarHint": "悬浮条上也能暂停或停止",
@@ -11589,7 +11590,25 @@
   "pullRequestAnonymous": "没登录 GitHub：只能看公开仓库，GitHub 对同一网络每小时只给 60 次请求",
   "pullRequestSignOut": "退出",
   "pullRequestSignInTitle": "登录 GitHub 查看 PR",
-  "pullRequestSignInLead": "登录后能看私有仓库的 PR 和 CI。GitHub 的 repo 权限也包括写入，App 只用它读 PR、检查和评审；令牌只存在这台设备上，只发给 api.github.com。不用了可以在 GitHub 的「Settings › Applications」里撤销。",
+  "githubProjects": "GitHub 项目",
+  "githubProjectsLead": "登录后可浏览和克隆你有权访问的公开、私有仓库。项目保存在本机 ~/workspace/github 下。",
+  "githubClone": "克隆到工作区",
+  "githubCloning": "正在克隆",
+  "githubExists": "目录已存在，请从工作区添加已有目录。",
+  "githubCloneFailed": "克隆失败，请检查网络和仓库权限。",
+  "githubAddFailed": "已克隆到 {path}，可从工作区添加该目录。",
+  "@githubAddFailed": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "githubEmpty": "没有可访问的仓库",
+  "githubMore": "更多项目",
+  "githubPrivate": "私有",
+  "githubPublic": "公开",
+  "pullRequestSignInLead": "GitHub 的 repo 授权包含写入权限。本应用用它读取仓库、PR 和检查结果，并在你选择项目时克隆到本机。凭据通过本机安全存储保管，仅用于访问 GitHub。",
   "readListUpdating": "更新中 · 上次结果",
   "readListOffline": "离线 · 上次结果",
   "readListFailed": "未更新 · 上次结果",
@@ -13038,7 +13057,7 @@
   "searchKwTheme": "外观,配色,颜色,主题色,强调色,图标",
   "searchKwPets": "宠物,小鲸,桌宠,悬浮,鲸鱼",
   "searchKwPerformance": "省电,流畅,卡顿,发热,轻量,完整",
-  "searchKwVoice": "语音识别,麦克风,听写,说话,语音,朗读,语音通话,打电话,TTS,声音",
+  "searchKwVoice": "语音识别,麦克风,听写,说话,语音,朗读,TTS,声音",
   "searchKwVoiceReading": "朗读,朗读的声音,TTS,音色,海星,暗潮,声音",
   "searchKwNotifications": "提醒,推送,横幅,消息,铃声",
   "searchKwReplyPrefs": "偏好,关于我,自我介绍,回答风格,称呼,AGENTS.md",
@@ -14439,7 +14458,7 @@
   "speechReadAloud": "朗读",
   "speechReadAloudStop": "停止朗读",
   "speechReadSection": "朗读",
-  "speechReadFooter": "回复下方的朗读键、伙伴小屋和语音通话都用这个声音。",
+  "speechReadFooter": "回复朗读和伙伴小屋都用这个声音。",
   "speechVoiceTitle": "朗读的声音",
   "speechVoiceHello": "你好，这是朗读的声音。",
   "speechVoiceDeepseek": "DeepSeek",
@@ -14493,7 +14512,7 @@
   "speechLiveSection": "实时字幕",
   "speechLiveName": "流式识别模型",
   "speechLiveSystemName": "系统识别（普通话）",
-  "speechLiveSystemReadyNote": "由鸿蒙系统提供，不用下载模型，通话时自动使用",
+  "speechLiveSystemReadyNote": "由鸿蒙系统提供，不用下载模型",
   "speechLiveSystemBusy": "使用中",
   "speechLiveSystemBusyNote": "语音输入或另一项识别正在用它，用完后点重试",
   "speechLiveSystemFailedNote": "这台手机现在用不了系统识别：{reason}",
@@ -14505,7 +14524,7 @@
     }
   },
   "speechLiveSystemFooter": "实时字幕和插话判断由鸿蒙系统本地完成。\n\n发给 AI 的文字仍用上方所选方式，选云端时会上传录音。",
-  "speechLiveAbsentNote": "下载后支持通话边说边出字、插话打断更灵敏。约 {mb}，纯本地运行",
+  "speechLiveAbsentNote": "下载后支持边说边出字。约 {mb}，纯本地运行",
   "@speechLiveAbsentNote": {
     "placeholders": {
       "mb": {
@@ -14513,7 +14532,7 @@
       }
     }
   },
-  "speechLiveReadyNote": "已占用 {mb}，通话时自动使用",
+  "speechLiveReadyNote": "已占用 {mb}",
   "@speechLiveReadyNote": {
     "placeholders": {
       "mb": {
@@ -14522,10 +14541,10 @@
     }
   },
   "speechLiveBlocked": "已停用",
-  "speechLiveBlockedNote": "在本机运行时异常，实时字幕已停用（不影响通话）。可删除后重新下载再试。",
+  "speechLiveBlockedNote": "在本机运行时异常，实时字幕已停用。可删除后重新下载再试。",
   "speechLiveFooter": "实时字幕和插话判断均在本地完成。\n\n发给 AI 的文字仍用上方所选方式，选云端时会上传录音。",
   "speechLiveDeleteTitle": "删除流式识别模型？",
-  "speechLiveDeleteBody": "删除后通话不再显示实时字幕，随时可以重新下载。",
+  "speechLiveDeleteBody": "删除后将停用实时字幕，随时可以重新下载。",
   "speechCallStarting": "正在接通",
   "speechCallListening": "在听",
   "speechCallHearing": "你在说",

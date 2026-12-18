@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../state/connection_state.dart';
 import '../../state/workspaces_state.dart';
 import '../common/feature_tile.dart';
@@ -15,6 +16,7 @@ import '../features/feature_kit.dart';
 import '../features/feature_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
+import 'github_projects_page.dart';
 import 'workspace_actions.dart';
 import 'workspace_format.dart';
 
@@ -97,7 +99,23 @@ class WorkspacesPage extends ConsumerWidget {
         if (state.ready && state.workspaces.isNotEmpty)
           GlassIconButton(icon: AppIcons.add, tooltip: l10n.remoteWorkspaceAdd, onPressed: add),
       ],
-      children: body,
+      children: [
+        if (local && state.ready && ref.watch(operatingSystemProvider) == 'android')
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: ListPageCard(
+              children: [
+                ListPageRow(
+                  icon: AppIcons.code,
+                  title: l10n.githubProjects,
+                  onTap: () =>
+                      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const GitHubProjectsPage())),
+                ),
+              ],
+            ),
+          ),
+        ...body,
+      ],
     );
   }
 }

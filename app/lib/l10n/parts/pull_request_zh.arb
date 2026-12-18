@@ -138,5 +138,23 @@
   "pullRequestAnonymous": "没登录 GitHub：只能看公开仓库，GitHub 对同一网络每小时只给 60 次请求",
   "pullRequestSignOut": "退出",
   "pullRequestSignInTitle": "登录 GitHub 查看 PR",
-  "pullRequestSignInLead": "登录后能看私有仓库的 PR 和 CI。GitHub 的 repo 权限也包括写入，App 只用它读 PR、检查和评审；令牌只存在这台设备上，只发给 api.github.com。不用了可以在 GitHub 的「Settings › Applications」里撤销。"
+  "githubProjects": "GitHub 项目",
+  "githubProjectsLead": "登录后可浏览和克隆你有权访问的公开、私有仓库。项目保存在本机 ~/workspace/github 下。",
+  "githubClone": "克隆到工作区",
+  "githubCloning": "正在克隆",
+  "githubExists": "目录已存在，请从工作区添加已有目录。",
+  "githubCloneFailed": "克隆失败，请检查网络和仓库权限。",
+  "githubAddFailed": "已克隆到 {path}，可从工作区添加该目录。",
+  "githubEmpty": "没有可访问的仓库",
+  "githubMore": "更多项目",
+  "githubPrivate": "私有",
+  "githubPublic": "公开",
+  "pullRequestSignInLead": "GitHub 的 repo 授权包含写入权限。本应用用它读取仓库、PR 和检查结果，并在你选择项目时克隆到本机。凭据通过本机安全存储保管，仅用于访问 GitHub。",
+  "@githubAddFailed": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  }
 }

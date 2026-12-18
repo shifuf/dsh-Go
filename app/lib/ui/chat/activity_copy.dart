@@ -228,7 +228,6 @@ List<String> get universalTipPhrases => [
   appL10n.activityTipHoldSettings,
   appL10n.activityTipFork,
   appL10n.activityTipEditResend,
-  appL10n.activityTipVoiceCall,
   appL10n.activityTipReadAloud,
   appL10n.activityTipShareReplay,
   appL10n.activityTipArchiveRestore,

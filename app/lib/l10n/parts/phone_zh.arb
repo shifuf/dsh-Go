@@ -216,6 +216,7 @@
   "phoneStopFailed": "没能停止，可以点悬浮条或通知上的「停止」",
   "phoneControlTitle": "手机操控",
   "phoneControlSubtitle": "看屏幕、帮你点按，随时可以停",
+  "phoneMonitorActive": "AI 正在操作手机",
   "phoneControlWorking": "正在操作手机",
   "phoneControlTaskNoConfirmHint": "本任务免确认 · 悬浮条上也能暂停或停止",
   "phoneControlFloatingBarHint": "悬浮条上也能暂停或停止",

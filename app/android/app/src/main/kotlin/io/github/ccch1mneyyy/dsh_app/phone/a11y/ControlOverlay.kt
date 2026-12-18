@@ -610,6 +610,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
     private fun clearPreview() {
         PhoneControl.peek()?.preview?.removeConsumer(previewOwner)
         previewDecoder.clear()
+        if (previewToScreen) screen?.showFrame(null, s(R.string.overlay_preview_waiting))
         previewPill = null
         previewTaskId = null
         previewToScreen = false
@@ -665,7 +666,7 @@ internal class ControlOverlay(private val service: AccessibilityService) : UserG
             pause = s(R.string.overlay_pause_description), resume = s(R.string.overlay_resume_description),
             stop = s(R.string.overlay_stop_description), back = s(R.string.overlay_back_description),
             view = s(R.string.overlay_screen_view), separator = s(R.string.overlay_meta_separator),
-            minimize = s(R.string.overlay_screen_minimize), restore = s(R.string.overlay_screen_restore),
+            active = s(R.string.overlay_screen_active), minimize = s(R.string.overlay_screen_minimize), restore = s(R.string.overlay_screen_restore),
         )
         return OverlayScreen(service, wm, islandColors(), strings, ::safeArea, object : OverlayScreen.Actions {
             override fun touched() = onPillTouched()

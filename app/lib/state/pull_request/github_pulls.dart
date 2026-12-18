@@ -346,8 +346,24 @@ class GitHubPulls {
 
   static List<Object?> _list(Object? value) => value is List ? value : const [];
 
-  Future<Object?> _get(GitHubRepo repo, String path, [Map<String, String>? query]) async {
-    var url = gitHubApi.replace(path: '/repos/${repo.owner}/${repo.name}$path', queryParameters: query);
+  Future<List<({GitHubRepo repo, bool private})>> repositories(int page) async {
+    final body = await _read(
+      gitHubApi.replace(path: '/user/repos', queryParameters: {'sort': 'updated', 'per_page': '30', 'page': '$page'}),
+    );
+    if (body is! List) throw const GitHubException(GitHubFailure.unavailable);
+    return body.map((entry) {
+      if (entry case {'full_name': final String fullName, 'private': final bool private}) {
+        final repo = gitHubRepoOf('https://github.com/$fullName.git');
+        if (repo != null && '$repo' == fullName) return (repo: repo, private: private);
+      }
+      throw const GitHubException(GitHubFailure.unavailable);
+    }).toList();
+  }
+
+  Future<Object?> _get(GitHubRepo repo, String path, [Map<String, String>? query]) =>
+      _read(gitHubApi.replace(path: '/repos/${repo.owner}/${repo.name}$path', queryParameters: query));
+
+  Future<Object?> _read(Uri url) async {
     final key = url.toString();
     final cached = _cache[key];
     for (var hops = 0; ; hops++) {

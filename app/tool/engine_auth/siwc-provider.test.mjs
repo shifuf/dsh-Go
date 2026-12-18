@@ -215,6 +215,10 @@ test('model resolution and inference use only the reasoning levels advertised by
   assert.deepEqual((await adapter.resolveModel(provider, 'another')).reasoning, { efforts: [{ id: 'low', name: 'low' }] })
   await collect(adapter.stream({ ...options, reasoningEffort: 'medium' }))
   assert.deepEqual(requests.map(({ url }) => url), [base + '/models', base + '/responses'])
+  assert.equal(requests[0].headers['User-Agent'], 'codex_cli_rs/0.177.4')
+  assert.equal(requests[0].headers.originator, 'codex_cli_rs')
+  assert.equal(requests[1].headers['User-Agent'], 'codex_cli_rs/0.177.4')
+  assert.equal(requests[1].headers.originator, 'codex_cli_rs')
   assert.deepEqual(JSON.parse(requests[1].body).reasoning, { effort: 'medium' })
 })
 

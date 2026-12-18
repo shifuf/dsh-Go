@@ -278,7 +278,7 @@
   "engineProvidersSigningIn": "Signing in…",
   "engineProvidersSignInOrKey": "Sign in or enter an API key",
   "engineProvidersOfficial": "Official",
-  "engineProvidersChatGptOfficial": "Official ChatGPT subscription",
+  "engineProvidersChatGptOfficial": "Codex · Official ChatGPT subscription",
   "engineSubscriptionReconnectAccount": "Sign in to previous account",
   "engineSubscriptionUseAnotherAccount": "Use another account",
   "engineSubscriptionPlanNotEnabled": "This grant does not allow ChatGPT subscription models.",
