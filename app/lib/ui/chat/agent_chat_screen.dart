@@ -39,6 +39,7 @@ import '../pets/pet_perch.dart';
 import '../pets/pet_stage.dart';
 import '../phone/phone_monitor.dart';
 import '../remote/agent_inventory_pages.dart';
+import '../remote/agent_engine_bar.dart' show AgentEngineComposerPill;
 import '../remote/agent_settings_page.dart';
 import '../remote/agent_sign_in_page.dart';
 import '../session/agent_conversation_panel.dart' show AgentConversationPanel, openAgentDetail;
@@ -751,6 +752,10 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     final narrow = viewport.narrow;
     // DSH's rule for the model at the composer's foot: a phone held upright.
     final composerOpens = viewport.composerOpens;
+    final showEngines =
+        composerOpens &&
+        ref.watch(operatingSystemProvider) == 'android' &&
+        connection?.client.canReachAgentBackends == true;
     final approval = view.approvals.firstOrNull;
     final question = view.questions.firstOrNull;
     // As DSH's header: what waits on you, else how the turn went, read out.
@@ -1070,7 +1075,16 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                     ),
                   ),
                   keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
-                  footer: composerOpens ? const AgentComposerModelPill() : null,
+                  keepFooterOpen: showEngines,
+                  footer: composerOpens
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Flexible(child: AgentComposerModelPill()),
+                            if (showEngines) const AgentEngineComposerPill(),
+                          ],
+                        )
+                      : null,
                   tray: ComposerTrayStack.maybe(
                     quote: switch (quote) {
                       final quote? => QuoteChip(

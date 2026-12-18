@@ -19,6 +19,8 @@ import '../../state/agent_known_state.dart';
 import '../../state/agent_live_state.dart';
 import '../../state/connection_state.dart';
 import '../chat/agent/agent_mark.dart';
+import '../chat/composer.dart' show Composer;
+import '../chat/model_sheet.dart' show ComposerFootPill;
 import '../common/app_sheet.dart';
 import '../common/pressable.dart';
 import '../common/sheet_title_bar.dart';
@@ -28,6 +30,34 @@ import '../theme/theme.dart';
 import 'agent_backend_section.dart';
 import 'agent_sign_in_page.dart';
 import 'agents_page.dart';
+
+/// The active chat engine at the composer's foot, where it can be changed
+/// without opening the drawer. The same sheet exposes detection errors and retry.
+class AgentEngineComposerPill extends ConsumerWidget {
+  const AgentEngineComposerPill({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final backend = ref.watch(activeAgentBackendProvider);
+    final agents = ref.watch(knownAgentsProvider);
+    final label = backend == null
+        ? l10n.agentBackendDsh
+        : agents.where((agent) => agent.id == backend).firstOrNull?.label ?? backend;
+    final connection = ref.watch(activeConnectionProvider).value;
+    if (connection?.client.canReachAgentBackends != true) return const SizedBox.shrink();
+    ref.watch(agentBackendsProvider);
+    return ComposerFootPill(
+      actionKey: const ValueKey('composer-agent'),
+      label: label,
+      semanticsLabel: l10n.agentBackendGroup + l10n.viewListSeparator + label,
+      onTap: () {
+        Composer.prepareFooterAction(context);
+        unawaited(showAgentEngineSheet(context));
+      },
+    );
+  }
+}
 
 /// The engines of the active Host over the session list, from what the phone
 /// last saw there (asking the Host would start its agents to look at them).

@@ -121,7 +121,9 @@ class _NoticeRowState extends State<NoticeRow> {
       action = widget.action;
     }
     final failure = item.failure;
-    final details = failure == null ? null : '${failure.code}\n${failure.message}'.trim();
+    final details = failure == null
+        ? (isError && item.text.isNotEmpty ? item.text : null)
+        : '${failure.code}\n${failure.message}'.trim();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

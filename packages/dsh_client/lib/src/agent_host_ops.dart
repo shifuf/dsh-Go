@@ -134,7 +134,7 @@ class AgentApiKey {
 /// The Host never sends the key back: [keyTail] is its last four characters.
 class ModelChannel {
   const ModelChannel({required this.id, required this.name, this.endpoints = const {}, this.models = const [], this.keyTail,
-    this.piProvider, this.dsh, this.fits = const {}, this.uses = const {}});
+    this.piProvider, this.dsh, this.fromDsh = false, this.fits = const {}, this.uses = const {}});
 
   factory ModelChannel.fromJson(Object? json) {
     final map = asMapOrEmpty(json);
@@ -142,7 +142,7 @@ class ModelChannel {
       id: asString(map['id']) ?? '', name: asString(map['name']) ?? '',
       endpoints: {for (final entry in asMapOrEmpty(map['endpoints']).entries) entry.key: asString(entry.value) ?? ''},
       models: asStringList(map['models']), keyTail: asString(map['keyTail']), piProvider: asString(map['piProvider']),
-      dsh: asString(map['dsh']), fits: asStringList(map['fits']).toSet(), uses: asStringList(map['uses']).toSet(),
+      dsh: asString(map['dsh']), fromDsh: map['source'] == 'dsh', fits: asStringList(map['fits']).toSet(), uses: asStringList(map['uses']).toSet(),
     );
   }
 
@@ -160,6 +160,9 @@ class ModelChannel {
 
   /// The DSH engine route it was also given to (the App manages that one).
   final String? dsh;
+
+  /// This route belongs to the engine and is edited in its provider settings.
+  final bool fromDsh;
 
   /// The agents that can run on it, and the ones that do.
   final Set<String> fits;

@@ -7,6 +7,7 @@ manifest digests, not ELF semantics or the contents of the eventual APK.
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -45,6 +46,14 @@ def check_bundle(flavor):
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if not isinstance(manifest, dict) or manifest.get("abi") != abi:
         raise ValueError(f"{manifest_path}: expected ABI {abi}")
+    # An older, internally consistent rootfs can lack routes the app calls.
+    recipe = (ROOT / "runtime/build-runtime.sh").read_text(encoding="utf-8")
+    default = re.search(r'^DSH_VERSION="\$\{DSH_VERSION:-([^}]+)\}"', recipe, re.MULTILINE)
+    if not default:
+        raise ValueError("cannot determine DSH_VERSION from runtime/build-runtime.sh")
+    expected = os.environ.get("DSH_VERSION") or default[1]
+    if manifest.get("dshVersion") != expected:
+        raise ValueError(f"{manifest_path}: expected DSH {expected}, got {manifest.get('dshVersion')}")
     schema = manifest.get("schema", 1)
     if type(schema) is not int or schema not in (1, 2):
         raise ValueError(f"{manifest_path}: unsupported runtime schema {schema!r}")

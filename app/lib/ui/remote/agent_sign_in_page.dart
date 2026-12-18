@@ -31,6 +31,7 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_settings_state.dart';
+import '../../state/model_channels_state.dart';
 import '../../state/android_features.dart';
 import '../../state/connection_state.dart';
 import '../common/app_dialog.dart';
@@ -49,6 +50,7 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'agent_api_keys_page.dart';
 import 'agent_providers_page.dart';
+import 'model_channels_page.dart';
 
 /// How new chats with [backend] sign in, in a few words, with its dot: the
 /// API key they run on, the account, or neither. [auth] overrides detection.
@@ -391,7 +393,9 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
   }
 
   Future<void> _openKeys() async {
-    await Navigator.of(context).push(AgentApiKeysPage.route(_id));
+    final shared = await ref.read(modelChannelsProvider.future).catchError((_) => null);
+    if (!mounted) return;
+    await Navigator.of(context).push(shared == null ? AgentApiKeysPage.route(_id) : ModelChannelsPage.route(_id));
     if (!mounted || !widget.choose) return;
     final keys = await ref.read(agentApiKeysProvider(_id).future).catchError((_) => null);
     if (mounted && keys?.active != null) _choose();
@@ -482,6 +486,7 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
     final l10n = context.l10n;
     final snapshot = ref.watch(agentBackendsProvider);
     final backend = snapshot.value?.backends.where((b) => b.id == _id).firstOrNull;
+    final shared = agentTakesKeys(_id) ? ref.watch(modelChannelsProvider).value : null;
     final keysAsync = agentTakesKeys(_id) ? ref.watch(agentApiKeysProvider(_id)) : null;
     final keys = keysAsync?.value;
     final label = backend?.label ?? _id;
@@ -508,12 +513,12 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
             action: (l10n.commonRetry, () => unawaited(_check())),
           )
         else
-          ..._body(context, backend, keys),
+          ..._body(context, backend, keys, shared),
       ],
     );
   }
 
-  List<Widget> _body(BuildContext context, AgentBackendInfo backend, AgentApiKeys? keys) {
+  List<Widget> _body(BuildContext context, AgentBackendInfo backend, AgentApiKeys? keys, ModelChannels? shared) {
     final l10n = context.l10n;
     final label = backend.label;
     final view = _view;
@@ -557,8 +562,15 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
       if (agentTakesKeys(_id))
         ListPageRow(
           icon: AppIcons.apiKey,
-          title: _id == 'acp:agy' ? l10n.agentApiKeyUseGemini : l10n.agentApiKeyUse,
-          subtitle: keyActive ? agentSignInSummary(l10n, backend, keys: keys).text : agentApiKeyHint(l10n, _id),
+          title: shared != null
+              ? l10n.modelChannelsTitle
+              : _id == 'acp:agy'
+              ? l10n.agentApiKeyUseGemini
+              : l10n.agentApiKeyUse,
+          subtitle: keyActive
+              ? agentSignInSummary(l10n, backend, keys: keys).text
+              : shared?.channels.where((channel) => channel.fromDsh && channel.fits.contains(_id)).firstOrNull?.name ??
+                    agentApiKeyHint(l10n, _id),
           trailing: keyActive ? const SelectedMark() : null,
           chevron: true,
           onTap: idle ? () => unawaited(_openKeys()) : null,

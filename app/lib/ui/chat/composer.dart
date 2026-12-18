@@ -47,6 +47,7 @@ class Composer extends StatefulWidget {
   const Composer({
     super.key,
     this.footer,
+    this.keepFooterOpen = false,
     this.fullscreen = false,
     this.onFullscreenChanged,
     this.keyboardInset = 0,
@@ -173,6 +174,7 @@ class Composer extends StatefulWidget {
   /// below. It closes again when the keyboard goes, unless the draft takes more than
   /// one line between the keys. Null: only such a draft opens it.
   final Widget? footer;
+  final bool keepFooterOpen;
 
   /// The keyboard's height, from a page that still knows it: how [footer] tells the
   /// keyboard going down from the field losing focus.
@@ -314,7 +316,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
     // A page or sheet over it (the model sheet) takes the focus and the keyboard for a
     // moment: they come back with it, and the composer waits as it is.
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
-    if (_typing) {
+    if (widget.keepFooterOpen || _typing) {
       _applyOpen(true);
       return;
     }
@@ -423,6 +425,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
   @override
   void initState() {
     super.initState();
+    if (widget.keepFooterOpen) _openController.value = 1;
     widget.controller.addListener(_draftChanged);
     widget.voice?.onMessage = _voiceMessage;
     widget.focusNode?.addListener(_focusChanged);
@@ -459,7 +462,9 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
         editor?.bringIntoView(widget.controller.selection.extent);
       });
     }
-    if ((oldWidget.footer == null) != (widget.footer == null) || (oldWidget.fullscreen && !widget.fullscreen)) {
+    if (oldWidget.keepFooterOpen != widget.keepFooterOpen ||
+        (oldWidget.footer == null) != (widget.footer == null) ||
+        (oldWidget.fullscreen && !widget.fullscreen)) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _syncOpen(canMeasure: true));
     } else if (oldWidget.maxLines != widget.maxLines && !_typing) {
       _scheduleMeasure();
