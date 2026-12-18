@@ -485,7 +485,7 @@ object ShellGuard {
 
     /** 按 `;` `&&` `||` `|` 拆段；每段都要单独过白名单。 */
     private fun split(cmd: String): List<String> =
-        cmd.split(Regex("""(?:\|\||&&|;|\|(?!\|)|\r?\n)"""))
+        cmd.split(Regex("""(?:\|\||&&|;|&|\|(?!\|)|\r?\n)"""))
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 

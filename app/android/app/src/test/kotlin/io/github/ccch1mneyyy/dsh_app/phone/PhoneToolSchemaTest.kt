@@ -71,7 +71,7 @@ class PhoneToolSchemaTest {
         val allowed = setOf("id", "cat", "ls", "sh", "rm")
         assertEquals(ShellVerdict.Allow, ShellGuard.judge(ShellMode.SAFE, "id", allowed))
         for (command in listOf("pwd", "ls /system/", "ls /data/data/com.tencent.mm/", "sh script.sh",
-            "rm /sdcard/DCIM/photo.jpg", "ls /data/user/0/unknown.app/")) {
+            "rm /sdcard/DCIM/photo.jpg", "ls /data/user/0/unknown.app/", "id & reboot")) {
             assertTrue(command, ShellGuard.judge(ShellMode.SAFE, command, allowed) is ShellVerdict.Deny)
         }
         assertEquals(ShellVerdict.Allow, ShellGuard.judge(ShellMode.FULL, "pwd", emptySet()))
