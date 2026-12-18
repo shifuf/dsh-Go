@@ -103,7 +103,9 @@ class ComposerModelPill extends ConsumerWidget {
 /// The model's words at the composer's foot on a phone, as wide as they are;
 /// DSH's model and an external agent's look the same here.
 class ComposerFootPill extends StatelessWidget {
-  const ComposerFootPill({super.key, required this.label, required this.semanticsLabel, required this.onTap});
+  const ComposerFootPill({super.key, required this.label, required this.semanticsLabel, required this.onTap, this.actionKey = const ValueKey('composer-model')});
+
+  final Key actionKey;
 
   final String label;
   final String semanticsLabel;
@@ -121,7 +123,7 @@ class ComposerFootPill extends StatelessWidget {
       child: Pressable(
         behavior: HitTestBehavior.translucent,
         child: InkResponse(
-          key: const ValueKey('composer-model'),
+          key: actionKey,
           onTap: onTap,
           highlightShape: BoxShape.rectangle,
           borderRadius: AppShape.radiusLg,

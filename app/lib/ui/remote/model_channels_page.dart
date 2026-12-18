@@ -30,6 +30,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
+import '../../state/agent_settings_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/model_channels_state.dart';
 import '../chat/agent/agent_mark.dart';
@@ -65,6 +66,11 @@ class _ModelChannelsPageState extends ConsumerState<ModelChannelsPage> {
   void _say(String text) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text)));
 
   Future<void> _open(ModelChannels all, [ModelChannel? channel]) async {
+    if (channel?.fromDsh == true) {
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ProvidersPage()));
+      if (mounted) ref.invalidate(modelChannelsProvider);
+      return;
+    }
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ModelChannelPage(existing: channel, targets: all.targets, forBackend: widget.backendId),
@@ -78,7 +84,10 @@ class _ModelChannelsPageState extends ConsumerState<ModelChannelsPage> {
     if (_busy != null) return;
     setState(() => _busy = channel.id);
     try {
-      await ref.read(modelChannelActionsProvider).use(channel.id, widget.backendId!, on: on);
+      final backend = widget.backendId!;
+      await ref.read(modelChannelActionsProvider).use(channel.id, backend, on: on);
+      if (!mounted) return;
+      ref.invalidate(agentApiKeysProvider(backend));
       await ref.read(modelChannelsProvider.future).catchError((_) => null);
       if (!mounted) return;
       Feel.finished();
@@ -179,7 +188,7 @@ class _ModelChannelsPageState extends ConsumerState<ModelChannelsPage> {
                 subtitle: _route(l10n, all, target),
                 chevron: true,
                 onTap: () => push(
-                  target.installed ? AgentSignInPage.route(target.backend) : AgentSettingsPage.route(target.backend),
+                  target.installed ? ModelChannelsPage.route(target.backend) : AgentSettingsPage.route(target.backend),
                 ),
               ),
             ListPageRow(
@@ -308,6 +317,8 @@ class _ModelChannelsPageState extends ConsumerState<ModelChannelsPage> {
     setState(() => _busy = '');
     try {
       await ref.read(modelChannelActionsProvider).use(current.id, widget.backendId!, on: false);
+      if (!mounted) return;
+      ref.invalidate(agentApiKeysProvider(widget.backendId!));
       await ref.read(modelChannelsProvider.future).catchError((_) => null);
       if (!mounted) return;
       Feel.finished();

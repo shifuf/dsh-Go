@@ -18,6 +18,7 @@ import '../l10n/l10n.dart';
 import 'agent_backend_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'model_channels_state.dart';
 
 /// [backend]'s saved API keys on the active Host; null without a connection,
 /// or from a Host that predates API keys.
@@ -182,7 +183,7 @@ Future<AgentChatDefaults> readAgentChatDefaults(HostRef host, String backend) as
       final defaults = AgentChatDefaults.fromJson(jsonDecode(stored));
       if (defaults.learned) return defaults;
       // A mode picked before any session keeps its place among the known ones.
-      return AgentChatDefaults(mode: defaults.mode, modes: agentKnownModes(backend));
+      return AgentChatDefaults(model: defaults.model, mode: defaults.mode, modes: agentKnownModes(backend));
     }
   } catch (_) {}
   return AgentChatDefaults(modes: agentKnownModes(backend));
@@ -279,18 +280,21 @@ final agentChatControlsProvider = Provider<({AgentChatView view, bool unknown})>
   final view = ref.watch(agentChatProvider);
   if (view.started) return (view: view, unknown: false);
   final defaults = ref.watch(agentChatDefaultsProvider(view.backendId));
+  final channel = ref.watch(modelChannelsProvider).value?.usedBy(view.backendId);
+  final shared = channel != null && channel.fromDsh && view.backendId != 'acp:pi' ? channel.models : const <String>[];
+  final selected = shared.isEmpty || shared.contains(defaults.model) ? defaults.model : shared.first;
   return (
     view: view.withCapabilities(
       AgentSessionCapabilities(
-        model: defaults.model,
-        models: defaults.models,
+        model: selected,
+        models: shared.isEmpty ? defaults.models : [for (final id in shared) AgentOption(id: id, label: id)],
         mode: defaults.mode,
         modes: defaults.modes,
         effort: defaults.effort,
         efforts: defaults.efforts,
       ),
     ),
-    unknown: !defaults.learned,
+    unknown: !defaults.learned && shared.isEmpty,
   );
 });
 

@@ -12,6 +12,7 @@
 // service and key under several agents become one. A channel remembers the
 // native ids of such rows when they differ from its own.
 import { readFileSync } from 'node:fs';
+import { isDshChannel } from './dsh-models.js';
 import { AgentError } from './errors.js';
 import {
   apiKeyRows, checkedKey, checkedUrl, piFile, piKey, putApiKey, putPiEndpoint, readPiJson, removeApiKey, storeFailed, writeJson,
@@ -152,9 +153,11 @@ export class ModelChannels {
   #debug;
   #login;
   #tokens;
+  #dsh;
 
   /** `login`: the hub's AgentLogin, which signs pi in. */
-  constructor({ module, file, dirOf, debug, login }) {
+  constructor({ module, file, dirOf, debug, login, dshModels }) {
+    this.#dsh = dshModels;
     this.#module = module;
     this.#file = file;
     this.#dirOf = dirOf;
@@ -226,7 +229,7 @@ export class ModelChannels {
       for (const row of keys) {
         const protocol = backend === 'acp:pi' ? PROTOCOL_OF[row.api] : ROUTE[backend];
         const address = backend === 'acp:agy' ? '' : row.baseUrl;
-        if (!row.key || protocol === undefined || typeof address !== 'string'
+        if (isDshChannel(row.id) || !row.key || protocol === undefined || typeof address !== 'string'
           || channels.some(channel => nativeId(channel, backend) === row.id)) continue;
         const models = backend === 'acp:pi' ? row.models : row.model ? [row.model] : [];
         const same = channels.find(channel => (channel.endpoints[protocol] ?? address) === address
@@ -264,7 +267,33 @@ export class ModelChannels {
     const natives = this.#natives();
     const channels = this.#adopt(natives);
     const offers = await this.#offers(channels);
-    return channels.map(channel => this.#view(channel, natives, offers));
+    const shared = await this.#dsh?.list() ?? [];
+    return [
+      ...shared.map(channel => ({ ...channel, uses: usesOf(channel, undefined, natives) })),
+      ...channels.map(channel => this.#view(channel, natives, offers)),
+    ];
+  }
+
+  async #connect(backend, channel) {
+    const { key, url } = await this.#dsh.connection(channel);
+    const fields = { id: channel.id, name: channel.name, key, url, models: channel.models };
+    if (backend === 'acp:pi') putPiEndpoint({ ...fields, api: 'openai-responses' });
+    else putApiKey(this.#module, backend, this.#dirOf(backend), { ...fields, model: channel.models[0] }, this.#debug);
+  }
+
+  // The loopback address and credential belong to this engine process.
+  async prepare(backend) {
+    const rows = apiKeyRows(this.#module, backend, this.#dirOf(backend), this.#debug);
+    const ids = (backend === 'acp:pi' ? rows.keys.map(row => row.id) : [rows.active]).filter(isDshChannel);
+    if (!ids.length) return;
+    const channels = await this.#dsh.list();
+    for (const id of ids) {
+      const channel = this.#find(channels, id);
+      const { key, url } = await this.#dsh.connection(channel);
+      const row = rows.keys.find(row => row.id === id);
+      if (row.key !== key || row.baseUrl?.replace(/\/$/, '') !== url) await this.#connect(backend, channel);
+      if (backend !== 'acp:pi') return channel.models;
+    }
   }
 
   async #apply(backend, channel, key, offers) {
@@ -327,6 +356,13 @@ export class ModelChannels {
 
   async use(id, backend, on) {
     if (!CHANNEL_TARGETS.includes(backend)) throw bad(`backend must be one of ${CHANNEL_TARGETS.join(', ')}`);
+    if (this.#dsh && isDshChannel(id)) {
+      const channel = this.#find(await this.#dsh.list(), id);
+      if (!channel.fits.includes(backend)) throw new AgentError('channel-unfit', 'Unsupported DSH channel');
+      if (on) await this.#connect(backend, channel);
+      else await this.#unapply(backend, channel, undefined, this.#natives());
+      return { channel: { ...channel, uses: usesOf(channel, undefined, this.#natives()) } };
+    }
     const channel = this.#find(this.#read(), id);
     if (on) {
       const offers = await this.#offers([channel]);

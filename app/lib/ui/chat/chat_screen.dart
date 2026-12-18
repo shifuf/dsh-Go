@@ -33,7 +33,6 @@ import '../../state/chat_error_text.dart';
 import '../../state/chat_state.dart';
 import '../../state/phone_state.dart';
 import '../../state/android_features.dart';
-import '../../state/chat_pills_state.dart';
 import '../../state/commands_state.dart';
 import '../../state/compose_inbox.dart';
 import '../../state/composer_insert.dart';
@@ -80,6 +79,7 @@ import '../plugins/native/native_composer_bar.dart';
 import '../plugins/native/native_taps.dart' show NativeComposerHost, NativeComposerScope, runNativeAction;
 import '../plugins/seats/plugin_overlay_layer.dart';
 import '../remote/host_status.dart';
+import '../remote/agent_engine_bar.dart' show AgentEngineComposerPill;
 import '../safe_mode/engine_failure_card.dart';
 import '../safe_mode/safe_mode_banner.dart';
 import '../session/exec_host_sheet.dart' show execHostLabel;
@@ -1948,8 +1948,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final pillsBesideStrip = sessionId != null && running && !typing;
     final pillsInCapsules = !readOnly && !running && !typing;
     final android = ref.watch(operatingSystemProvider) == 'android';
+    final showEngines =
+        android && !readOnly && !isChild && _composerOpens(context) && conn?.client.canReachAgentBackends == true;
     final showSession = !android || ref.watch(sessionPillVisibleProvider);
-    final showRoot = android && !readOnly && ref.watch(chatPillsVisibleProvider) && ref.watch(phoneProvider.select((s) => !s.status.shell.isOriginal));
+    final showRoot =
+        android &&
+        !readOnly &&
+        ref.watch(chatPillsVisibleProvider) &&
+        ref.watch(phoneProvider.select((s) => !s.status.shell.isOriginal));
     final composerPills = _composerPills(
       sessionId,
       autoApprove: chat?.autoApprove ?? false,
@@ -2097,7 +2103,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           ref.read(currentSessionProvider.notifier).select(null);
                         },
                   phoneMonitor: local && ref.watch(operatingSystemProvider) == 'android'
-                      ? PhoneMonitorButton(sessionId: sessionId) : null,
+                      ? PhoneMonitorButton(sessionId: sessionId)
+                      : null,
                   // The title pill opens the whole session's details (on a
                   // wide window it folds and unfolds the panel beside us).
                   onTitleTap: sessionId == null ? null : () => SessionDetailPage.open(context, sessionId, toggle: true),
@@ -2293,7 +2300,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           if (!readOnly) ComposerStripSlot(sessionId: sessionId, visible: !running),
                         ],
                         accessory: pillsBesideStrip
-                            ? withRootPill(showSession ? _stripRisk(sessionId, autoApprove: chat?.autoApprove ?? false) : null, visible: showRoot, compact: true)
+                            ? withRootPill(
+                                showSession ? _stripRisk(sessionId, autoApprove: chat?.autoApprove ?? false) : null,
+                                visible: showRoot,
+                                compact: true,
+                              )
                             : null,
                       ),
                     ),
@@ -2307,7 +2318,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                       child: NativeComposerBar(
                         sessionId: sessionId,
                         visible: !running,
-                        leading: withRootPill(pillsInCapsules ? composerPills : null, visible: showRoot && !running, compact: typing || generate != null),
+                        leading: withRootPill(
+                          pillsInCapsules ? composerPills : null,
+                          visible: showRoot && !running,
+                          compact: typing || generate != null,
+                        ),
                         strip: false,
                       ),
                     ),
@@ -2423,10 +2438,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                             ),
                           ),
                           keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
+                          keepFooterOpen: showEngines,
                           footer: _composerOpens(context) && !isChild
-                              ? ComposerModelPill(
-                                  selection: sessionId == null ? pendingModel : chat?.model,
-                                  onSelected: _modelTarget(),
+                              ? Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                      child: ComposerModelPill(
+                                        selection: sessionId == null ? pendingModel : chat?.model,
+                                        onSelected: _modelTarget(),
+                                      ),
+                                    ),
+                                    if (showEngines) const AgentEngineComposerPill(),
+                                  ],
                                 )
                               : null,
                           tray: ComposerTrayStack.maybe(

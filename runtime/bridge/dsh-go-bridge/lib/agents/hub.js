@@ -105,11 +105,13 @@ export class AgentHub {
   #mcpServers;
   #mcpKeys = new Map(); // hub key -> the MCP key its reopened sessions keep
   #channels;
+  #dshModels;
   #channelOps = Promise.resolve(); // one channel change at a time: each reads, then writes, several stores
   #disposed = false;
 
   /** `mcpServers(cwd, key)`: MCP servers a session opened in `cwd` gets (ask_dsh); `key` survives reopening it in this hub. */
-  constructor({ dataRoot, logger, appVersion, maxLive, idleMs, load, mcpServers } = {}) {
+  constructor({ dataRoot, logger, appVersion, maxLive, idleMs, load, mcpServers, dshModels } = {}) {
+    this.#dshModels = dshModels;
     // Native phone launchers set these paths; an observer's platform cannot identify this host.
     this.#phone = Boolean(process.env.DSH_GO_RUNTIME_ROOT?.trim() || process.env.DSH_GO_OHOS_NATIVE_LIBRARY_DIR?.trim());
     // The phone runtime is PRoot's pretend root inside the app's own sandbox. Claude Code
@@ -300,7 +302,7 @@ export class AgentHub {
     const op = this.#channelOps.then(async () => {
       const { module, backends } = await this.#backends();
       this.#channels ??= new ModelChannels({
-        module, file: join(this.#dataRoot, 'model-channels.json'), dirOf: id => this.#dataDir(id), debug: this.#debug, login: this.#login,
+        module, file: join(this.#dataRoot, 'model-channels.json'), dirOf: id => this.#dataDir(id), debug: this.#debug, login: this.#login, dshModels: this.#dshModels,
       });
       return run(this.#channels, backends);
     });
@@ -463,6 +465,8 @@ export class AgentHub {
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     const cwd = target.kind === 'create' ? target.cwd : target.cwd ?? process.cwd();
     const mcpKey = this.#mcpKeys.get(requestedKey) ?? randomUUID();
+    const dshModels = this.#dshModels && ['codex', 'claude', 'acp:pi'].includes(backendId)
+      ? await this.#channelOp(channels => channels.prepare(backendId)) : undefined;
     const session = await backend.open(target, this.#host(backendId, cwd, locale, await this.#mcpServers?.(cwd, mcpKey)));
     const key = `${backendId}/${session.ref.sessionId}`;
     if (this.#live.has(key)) {
@@ -472,7 +476,7 @@ export class AgentHub {
     }
     const startedAt = Date.now();
     const live = {
-      key, backendId, session, log: [], images: new Map(), submissions: new Map(), clients: new Set(), lastActive: startedAt, startedAt,
+      key, backendId, session, dshModels, log: [], images: new Map(), submissions: new Map(), clients: new Set(), lastActive: startedAt, startedAt,
       staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(),
       instructionPaths: new Set(),
       queue: [], // ACP only: inputs waiting for the turn to end, oldest first ({input, staged, sent})
@@ -538,7 +542,7 @@ export class AgentHub {
   }
 
   async capabilities(key) {
-    const { capabilities } = this.#require(key).session;
+    const { session: { capabilities }, dshModels } = this.#require(key);
     return {
       ...Object.fromEntries(FLAGS.map(name => [name, capabilities[name] !== undefined])),
       ...Object.fromEntries(Object.entries(METHODS).map(([flag, [name, method]]) => [flag, typeof capabilities[name]?.[method] === 'function'])),
@@ -547,7 +551,7 @@ export class AgentHub {
       images: imageLimits(capabilities.images?.limits),
       models: capabilities.models === undefined ? null : {
         current: capabilities.models.current().model,
-        options: await capabilities.models.list().catch(() => []),
+        options: dshModels?.map(id => ({ id, label: id })) ?? await capabilities.models.list().catch(() => []),
       },
       modes: capabilities.modes === undefined ? null : { current: capabilities.modes.current(), options: capabilities.modes.list() },
       effort: capabilities.effort === undefined ? null : { current: capabilities.effort.current() ?? null, levels: capabilities.effort.levels().map(levelOf) },
@@ -900,6 +904,7 @@ export class AgentHub {
     await Promise.all(this.#closing);
     await Promise.all([...this.#uncleaned].map(staged => staged.dispose()));
     const loaded = await this.#module?.catch(() => undefined);
+    this.#dshModels?.dispose();
     await loaded?.module.closeAllCodexHubs?.();
   }
 

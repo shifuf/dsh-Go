@@ -2,6 +2,7 @@
 // lifetime owns the lazy hub shared by Remote, HTTP and WebSocket observers.
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { DshModels } from './dsh-models.js';
 import { AgentError, AgentHub } from './hub.js';
 import { agentFailure, agentString, createAgentCommands, runAgentCommand } from './commands.js';
 import { remoteAgentError, watchAgent } from './watch.js';
@@ -68,7 +69,7 @@ export function mountAgentHost(ctx, { hub: injected, mcpServers } = {}) {
   const getHub = () => {
     if (disposed) throw new AgentError('disposed', 'agent hub is closed');
     return hub ??= new AgentHub({
-      dataRoot: join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'dsh-go', 'agents'), logger: ctx.logger, mcpServers,
+      dataRoot: join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'dsh-go', 'agents'), logger: ctx.logger, mcpServers, dshModels: new DshModels(ctx),
     });
   };
   ctx.provide(SERVICE, createAgentRemote(ctx, { getHub }));

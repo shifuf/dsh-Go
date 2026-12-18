@@ -32,6 +32,7 @@ class BuildApkRuntimeTest(unittest.TestCase):
         # Stand-in for runtime/tawcroot/build.py: TAWCROOT_EXIT decides whether it "builds".
         tawcroot = self.root / "runtime/tawcroot"
         tawcroot.mkdir(parents=True)
+        (self.root / "runtime/build-runtime.sh").write_text('DSH_VERSION="${DSH_VERSION:-0.3.0-rc.2}"\n')
         (tawcroot / "build.py").write_text("import os, sys\nsys.exit(int(os.environ.get('TAWCROOT_EXIT', '0')))\n")
         # Stand-in for tooling/check_apk_jni.py: notes each APK; JNI_CHECK_EXIT decides whether it passes.
         self.jni_file = self.root / "jni-checks.txt"
@@ -69,6 +70,8 @@ apk.write_bytes(b'fake APK: shell flow only')
         self.env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"],
                         RUNTIME_GATE_TEST_CALLS=str(self.calls_file), RUNTIME_GATE_TEST_JNI=str(self.jni_file),
                         RUNTIME_GATE_TEST_PACK=str(self.pack_file), DSH_COMPANION_PACK=str(pack))
+
+        self.env.pop("DSH_VERSION", None)
 
     def run_script(self, *args, keep_daemon=True):
         self.calls_file.unlink(missing_ok=True)
@@ -162,7 +165,7 @@ apk.write_bytes(b'fake APK: shell flow only')
             payload = f"fixture {abi} {name}".encode()
             (jni / name).write_bytes(payload)
             records[name] = {"bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
-        data = {"schema": schema, "abi": abi, "jniLibs": records}
+        data = {"schema": schema, "abi": abi, "jniLibs": records, "dshVersion": "0.3.0-rc.2"}
         archives = {}
         for kind in (("rootfs",) if schema == 1 else ("base", "engine")):
             payload = f"fixture {abi} {kind} archive".encode()
@@ -182,6 +185,12 @@ apk.write_bytes(b'fake APK: shell flow only')
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(message, result.stderr)
         self.assertEqual(self.calls(), [], "preflight must finish before any Flutter build")
+
+    def test_release_blocks_stale_engine_even_with_matching_checksums(self):
+        path, data = self.make_bundle("arm64", 1)
+        data["dshVersion"] = "0.3.0-rc.1"
+        path.write_text(json.dumps(data))
+        self.assert_blocked(self.run_script(), "expected DSH 0.3.0-rc.2, got 0.3.0-rc.1")
 
     def test_release_missing_runtime_blocks_each_flavor(self):
         for flavor in ("arm64", "x64", "all"):

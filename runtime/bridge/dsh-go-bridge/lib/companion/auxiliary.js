@@ -78,7 +78,7 @@ function validateAgent(value) {
 
 // Only the phone's model-facing history crosses this boundary. The Host Session
 // contributes selection/currentness, never its transcript or tool execution.
-function agentInput(body) {
+export function agentInput(body) {
   const messages = [];
   for (const message of body.messages) {
     const blocks = typeof message.content === 'string' ? [{ type: 'text', text: message.content }] : message.content;

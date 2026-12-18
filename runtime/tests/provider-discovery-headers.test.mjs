@@ -238,6 +238,22 @@ test('stored custom headers reach actual inference and attribution still wins', 
   assert.equal(sent.headers.authorization, 'Bearer fixture-key');
 });
 
+test('bridged client identity keeps its version on concurrent inference and leaves DSH attribution intact', async t => {
+  const f = await fixture(t, { headers: { 'user-agent': 'ignored-agent' } });
+  const input = { provider: route, model: 'fixture-model', tools: [],
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'synthetic prompt' }] }] };
+  const clients = [
+    { clientIdentity: 'codex', clientUserAgent: 'Codex Desktop' },
+    { clientIdentity: 'claude', clientUserAgent: 'Claude Desktop' },
+    {},
+  ];
+  const results = await Promise.all(clients.map(client => Array.fromAsync(f.service.stream({ ...input, ...client }))));
+  for (const chunks of results) assert.equal(chunks.at(-1).reason.kind, 'stop');
+  assert.deepEqual(f.received.map(item => item.headers['user-agent']).sort(),
+    [clients[0].clientUserAgent, clients[1].clientUserAgent, attributionHeaders()['user-agent']].sort());
+  assert.equal(attributionHeaders()['user-agent'].startsWith('deepseek-harness/'), true);
+});
+
 test('malformed draft header fails before network and does not echo its value', async t => {
   const f = await fixture(t);
   await assert.rejects(f.discover({ baseURL: f.baseURL, apiKey: 'draft-key',
