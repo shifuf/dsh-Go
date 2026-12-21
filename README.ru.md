@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ccch1mneyyy/dsh-go/releases/latest"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8%2B-4B67B4?style=flat-square&logo=android&logoColor=white&labelColor=2B3245"></a>
+  <a href="https://github.com/shifuf/dsh-Go/releases/latest"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8%2B-4B67B4?style=flat-square&logo=android&logoColor=white&labelColor=2B3245"></a>
   <a href="app/ios/README.md"><img alt="iOS 15+" src="https://img.shields.io/badge/iOS-15%2B-4B67B4?style=flat-square&logo=apple&logoColor=white&labelColor=2B3245"></a>
   <a href="app/ohos/README.md"><img alt="HarmonyOS 7+" src="https://img.shields.io/badge/HarmonyOS-7%2B-4B67B4?style=flat-square&labelColor=2B3245"></a>
   <a href="docs/design/desktop.md"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-4B67B4?style=flat-square&logo=windows&logoColor=white&labelColor=2B3245"></a>
@@ -29,7 +29,7 @@
 
 <a id="download"></a>
 <p align="center">
-  <a href="https://github.com/ccch1mneyyy/dsh-go/releases/latest"><img alt="Скачать с GitHub Releases" src="https://img.shields.io/badge/GitHub%20Releases-Download-4B67B4?style=for-the-badge&logo=github&logoColor=white&labelColor=2B3245"></a>&emsp;<a href="https://go.chimneys.ai/download"><img alt="Скачать с go.chimneys.ai" src="https://img.shields.io/badge/go.chimneys.ai-Download%20page-4B67B4?style=for-the-badge&labelColor=2B3245"></a>&emsp;<a href="https://github.com/ccch1mneyyy/dsh-go/stargazers"><img alt="Звёзды GitHub" src="https://img.shields.io/github/stars/ccch1mneyyy/dsh-go?style=for-the-badge&logo=github&label=Star&color=4B67B4&labelColor=2B3245"></a>
+  <a href="https://github.com/shifuf/dsh-Go/releases/latest"><img alt="Скачать с GitHub Releases" src="https://img.shields.io/badge/GitHub%20Releases-Download-4B67B4?style=for-the-badge&logo=github&logoColor=white&labelColor=2B3245"></a>&emsp;<a href="https://go.chimneys.ai/download"><img alt="Скачать с go.chimneys.ai" src="https://img.shields.io/badge/go.chimneys.ai-Download%20page-4B67B4?style=for-the-badge&labelColor=2B3245"></a>&emsp;<a href="https://github.com/shifuf/dsh-Go/stargazers"><img alt="Звёзды GitHub" src="https://img.shields.io/github/stars/shifuf/dsh-Go?style=for-the-badge&logo=github&label=Star&color=4B67B4&labelColor=2B3245"></a>
 </p>
 
 <p align="center">
@@ -116,7 +116,7 @@
 
 ## Установка
 
-- **Android (8.0+):** скачайте `arm64` APK с [GitHub Releases](https://github.com/ccch1mneyyy/dsh-go/releases/latest) или [go.chimneys.ai](https://go.chimneys.ai/download) (обновляется внутри приложения).
+- **Android (8.0+):** скачайте `arm64` APK с [GitHub Releases](https://github.com/shifuf/dsh-Go/releases/latest) или [go.chimneys.ai](https://go.chimneys.ai/download) (обновляется внутри приложения).
 - **iOS (15.0+):** скачайте `*-ios-unsigned.ipa` и подпишите самостоятельно, либо соберите по [app/ios/README.md](app/ios/README.md).
 - **HarmonyOS (7.0 / API 26+):** скачайте `*-ohos-unsigned.hap` и установите вручную ([первый запуск](docs/design/harmonyos/first-device.md) · [app/ohos/README.md](app/ohos/README.md)).
 - **Windows (x64):** распакуйте `dsh-go-windows-x64-*.zip` и запустите (Node 22 и VC++ runtime уже внутри; телефон подключается по LAN через QR-код).
@@ -130,7 +130,7 @@
 - **Android** (Linux x86_64; требования в [CONTRIBUTING.en.md](CONTRIBUTING.en.md)):
 
 ```bash
-git clone https://github.com/ccch1mneyyy/dsh-go.git && cd dsh-go
+git clone https://github.com/shifuf/dsh-Go.git && cd dsh-go
 bash tooling/setup-toolchain.sh && source tooling/env.sh
 bash runtime/build-runtime.sh arm64-v8a
 bash tooling/build-apk.sh -f arm64 --no-companion
@@ -159,7 +159,7 @@ bash tooling/build-apk.sh -f arm64 --no-companion
 
 ## Сообщество и участие
 
-Внешние Pull Request сейчас закрыты; баг-репорты и идеи ждём в [Issues](https://github.com/ccch1mneyyy/dsh-go/issues) ([CONTRIBUTING.en.md](CONTRIBUTING.en.md)). Авторам плагинов помогут [руководства](docs/plugins/en/README.md) и [SDK](sdk/plugin-kit/README.en.md). Об уязвимостях сообщайте приватно по [SECURITY.en.md](SECURITY.en.md).
+Внешние Pull Request сейчас закрыты; баг-репорты и идеи ждём в [Issues](https://github.com/shifuf/dsh-Go/issues) ([CONTRIBUTING.en.md](CONTRIBUTING.en.md)). Авторам плагинов помогут [руководства](docs/plugins/en/README.md) и [SDK](sdk/plugin-kit/README.en.md). Об уязвимостях сообщайте приватно по [SECURITY.en.md](SECURITY.en.md).
 
 <a id="community"></a>
 
@@ -174,7 +174,7 @@ bash tooling/build-apk.sh -f arm64 --no-companion
 
 - **Код:** основа под [AGPL-3.0](LICENSE); `sdk/` и `examples/` под **MIT**. Сторонние компоненты перечислены в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Бренд и графика:** название DSH Go, логотип и маскоты (Дипи и Девочка-кит) не входят в AGPL-3.0; публикуйте изменённые сборки под своим именем и со своей графикой ([ASSETS.md](ASSETS.md)).
-- **Производные проекты:** форки для обучения и личного использования приветствуются. Перед выпуском производного продукта свяжитесь с [ccch1mneyyy](https://github.com/ccch1mneyyy) через [Issues](https://github.com/ccch1mneyyy/dsh-go/issues) или [сообщество](#community) и укажите исходный репозиторий.
+- **Производные проекты:** форки для обучения и личного использования приветствуются. Перед выпуском производного продукта свяжитесь с [ccch1mneyyy](https://github.com/ccch1mneyyy) через [Issues](https://github.com/shifuf/dsh-Go/issues) или [сообщество](#community) и укажите исходный репозиторий.
 - **Благодарности:** [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), [DSH-TUI](https://github.com/ccch1mneyyy/dsh-TUI) и [ds-harness-remote](https://github.com/liguobao/ds-harness-remote).
 
 <p align="center"><sub>DSH Go — неофициальный клиент сообщества, не связанный с DeepSeek и не одобренный им.</sub></p>

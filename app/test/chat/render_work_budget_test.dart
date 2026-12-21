@@ -4,6 +4,8 @@ import 'dart:collection';
 
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/state/unified_conversation.dart';
+import 'package:dsh_app/ui/chat/agent_chat_list.dart';
 import 'package:dsh_app/ui/chat/chat_list.dart';
 import 'package:dsh_app/ui/chat/chat_rows.dart';
 import 'package:dsh_app/ui/chat/render/markdown_body.dart';
@@ -33,6 +35,18 @@ class _StreamClient extends DshClient {
   _StreamMux get mux => _fakeMux;
   @override
   Stream<DshEvent> watch(String sessionId, {WatchOptions options = const WatchOptions()}) => events.stream;
+}
+
+class _History extends UnmodifiableListView<ChatItem> {
+  _History(super.source);
+
+  int reads = 0;
+
+  @override
+  ChatItem operator [](int index) {
+    reads++;
+    return super[index];
+  }
 }
 
 void main() {
@@ -107,8 +121,12 @@ void main() {
   testWidgets('1000-row ChatList builds viewport rows for each virtual stream frame', (tester) async {
     usePhoneView(tester);
     final history = [for (var i = 0; i < 1000; i++) assistant(i, '**History $i**\n\nStable content.')];
-    ChatState snapshot(int token) =>
-        ChatState(loading: false, running: true, items: [...history, assistant(1001, 'Token $token', streaming: true)]);
+    ChatState snapshot(int token) => ChatState(
+      loading: false,
+      running: true,
+      oldestLoadedSeq: 1,
+      items: [...history, assistant(1001, 'Token $token', streaming: true)],
+    );
     final harness = ChatHarness(session: 's1', states: {'s1': snapshot(0)});
     await tester.pumpWidget(
       testApp(
@@ -136,6 +154,130 @@ void main() {
     }
     debugPrint('[WORK] history=1000 virtual stream frames=20 max AssistantMessage builds/frame=$maximum');
     expect(maximum, greaterThan(0));
+  });
+
+  testWidgets('Agent draft patches reuse filtered history and refresh actions and committed rows', (tester) async {
+    usePhoneView(tester);
+    final history = _History([for (var i = 0; i < 1000; i++) assistant(i, 'History $i'), assistant(1000, '  ')]);
+    final frozen = [assistant(-1, 'Shared first step')];
+    final edited = [assistant(-1, 'Updated first step')];
+    final tick = ValueNotifier(0);
+    addTearDown(tick.dispose);
+    void quote(String text) {}
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: ValueListenableBuilder<int>(
+            valueListenable: tick,
+            builder: (_, token, _) {
+              final running = token < 5;
+              final reply = assistant(1001, 'Token $token', streaming: running, rowKey: 'reply');
+              final native = running ? LiveChatItems.withTail(history, [reply]) : [...history, reply];
+              return AgentChatList(
+                items: ConversationDisplayItems(token < 4 ? frozen : edited, native, 1),
+                turns: const [],
+                running: running,
+                onQuote: token < 3 ? null : quote,
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await pumpFrames(tester, 4);
+    ChatRowList list() => tester.widget<ChatRowList>(find.byType(ChatRowList));
+    AssistantMessage previous() => tester.widget<AssistantMessage>(
+      find.byWidgetPredicate((w) => w is AssistantMessage && w.item.text == 'History 999'),
+    );
+    final first = list();
+    final visible = previous();
+    expect((first.rows.first as AssistantRow).item, same(frozen.single));
+    expect(first.rows.length, 1001, reason: 'hide the tool-only empty reply');
+    history.reads = 0;
+    for (var token = 1; token <= 5; token++) {
+      tick.value = token;
+      await tester.pump(const Duration(milliseconds: 32));
+      final current = list();
+      expect((current.rows.last as AssistantRow).item.text, 'Token $token');
+      if (token < 4) {
+        expect(current.index, same(first.index));
+        expect(history.reads, 0, reason: 'a shared durable prefix has already been filtered');
+      } else {
+        expect((current.rows.first as AssistantRow).item, same(edited.single));
+      }
+      if (token < 3) expect(previous(), same(visible));
+      if (token >= 3) expect(previous().onQuote, quote);
+      expect(tester.takeException(), isNull);
+    }
+    expect(list().index, isNot(same(first.index)));
+    expect((list().rows.last as AssistantRow).item.streaming, isFalse);
+  });
+
+  testWidgets('long read-only Agent lane builds viewport rows lazily', (tester) async {
+    usePhoneView(tester);
+    final history = [for (var i = 0; i < 1000; i++) assistant(i, 'Lane history $i')];
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    var rowBuilds = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, builtOnce) {
+      previous?.call(element, builtOnce);
+      if (element.widget is AssistantMessage) rowBuilds++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+    await tester.pumpWidget(
+      testApp(
+        Scaffold(
+          body: CustomScrollView(
+            controller: controller,
+            slivers: [
+              AgentChatList(
+                items: history,
+                turns: const [],
+                running: false,
+                readOnly: true,
+                scrollable: false,
+                asSliver: true,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await pumpFrames(tester, 4);
+    final initialBuilds = rowBuilds;
+    expect(initialBuilds, inExclusiveRange(0, 40), reason: 'the parent sliver must build only rows near its viewport');
+    // A variable-height sliver must lay out skipped rows on a direct jump to
+    // the end. Measure the work of scrolling through one viewport at a time.
+    final position = controller.position;
+    var maxBuilds = 0;
+    while (position.extentAfter > 0) {
+      final before = position.pixels;
+      rowBuilds = 0;
+      controller.jumpTo((before + position.viewportDimension).clamp(before, position.maxScrollExtent));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(position.pixels, greaterThan(before));
+      if (rowBuilds > maxBuilds) maxBuilds = rowBuilds;
+      expect(rowBuilds, lessThan(40), reason: 'scrolling one viewport must only build nearby rows');
+    }
+    final lastRow = find.byWidgetPredicate(
+      (widget) => widget is AssistantMessage && widget.item.text == 'Lane history 999',
+    );
+    for (var i = 0; i < 8 && lastRow.evaluate().isEmpty; i++) {
+      rowBuilds = 0;
+      controller.jumpTo(position.maxScrollExtent);
+      await tester.pump(const Duration(milliseconds: 16));
+      if (rowBuilds > maxBuilds) maxBuilds = rowBuilds;
+      expect(rowBuilds, lessThan(40), reason: 'settling at the end must only build nearby rows');
+    }
+    expect(lastRow, findsOneWidget);
+    final rowRect = tester.getRect(lastRow);
+    final viewportRect = tester.getRect(find.byType(CustomScrollView));
+    expect(rowRect.bottom, greaterThan(viewportRect.top));
+    expect(rowRect.top, lessThan(viewportRect.bottom));
+    expect(maxBuilds, greaterThan(0));
+    debugPrint('[WORK] Agent lane rows=1000 initial builds=$initialBuilds max builds/viewport=$maxBuilds');
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('real ChatController coalesces 1000 deltas into ten virtual 32 ms publications', (tester) async {

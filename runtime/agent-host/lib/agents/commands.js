@@ -379,6 +379,12 @@ export function createAgentCommands(hub, {
     async cancel(message) {
       return hub.cancel(str(message.key, 1024) ?? '', message.cause === 'interrupt' ? 'interrupt' : 'user', cancelTargetOf(message.target));
     },
+    async 'queue-pause'(message) {
+      return hub.pauseQueue(str(message.key, 1024) ?? '');
+    },
+    async 'queue-resume'(message) {
+      return hub.resumeQueue(str(message.key, 1024) ?? '');
+    },
     submission(message) {
       const clientMessageId = str(message.clientMessageId, 256);
       if (!clientMessageId) throw bad('clientMessageId is required');

@@ -465,6 +465,10 @@ Claude 和 Codex 自己排队：回合进行中收到的 `followup` / `steer` �
 
 `open` / `attach` / `capabilities` 的能力里 `queues: true` 表示回合中发送的输入会排队而不是被拒；本主机上所有后端都为 true。旧主机没有这个字段，客户端按 false 处理。
 
+ACP Host queue gate：ACP 会话的能力另报 `queuePause: true`；Claude/Codex 的原生队列不报此能力，调用 `queue-pause` 返回 `queue-pause-unsupported`。owner 可经同一 channel 或 Remote call 发送 `{op:'queue-pause',key}` 与 `{op:'queue-resume',key}`。pause 先同步关住 hub drain，再对当前运行回合执行已有的 `cancel`（cause `user`），只有收到 `confirmed` 且该回合匹配的 `turn.end` 后才返回 `{state:'paused',persisted:true,queued:[...]}`；没有运行回合时直接持久化 gate。暂停中的重复 pause 幂等返回相同状态；resume 重复调用返回 `state:'resumed',persisted:false`。队列按 `clientMessageId` 到达顺序恢复并只投递一次。
+
+gate 快照写入 Host 数据目录 `queue-gates/`，采用临时文件加 rename；包含 backend、暂停状态和未 claim 输入，图片输入保留原有 staging 合同。Host 失联或进程重启时，ACP 会话恢复该快照；暂停快照保持 gate，未暂停快照在会话空闲后继续 drain。close、close-all 和正常 session close 清除快照并释放 staged 图片；hub dispose 为支持重启恢复而保留未发送快照。提交已进入 claim/send 的 race 不会伪造可冻结：若已有 ACP input 正在送入，返回 `queue-pause-unsupported`。cancel 的 `unknown` / `failed` 只保留原队列并继续拒收新输入，不能使 queue gate 进入 paused。原生队列无法经本通道冻结，客户端应将该错误映射为 `conversation/queue-pause-unsupported`。
+
 ## 外部 Agent 会话控制：目标、子代理、MCP、改名
 
 以下操作都只接受 live 会话的 `key`，后端会话没有对应能力时回 `unsupported`，参数不合规回 `bad-request`，都不重试。`capabilities`（以及 `open` / `attach` 快照）用布尔值标出哪些可用，客户端只在为 true 时显示对应控件；旧主机没有这些字段，按 false 处理。

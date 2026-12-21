@@ -13079,7 +13079,7 @@ class L10nEn extends L10n {
   String get engineProvidersOfficial => 'Official';
 
   @override
-  String get engineProvidersChatGptOfficial => 'Official ChatGPT subscription';
+  String get engineProvidersChatGptOfficial => 'Codex · Official ChatGPT subscription';
 
   @override
   String get engineSubscriptionReconnectAccount => 'Sign in to previous account';

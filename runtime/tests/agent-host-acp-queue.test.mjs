@@ -73,8 +73,8 @@ function fixture(t, Hub, commands, run) {
   const root = mkdtempSync(join(tmpdir(), 'agent-acp-queue-'));
   const sessions = new Map();
   let opened = 0;
-  const backend = (id, make) => ({ id, descriptor: { label: id }, detect: async () => ({ installed: true }), async open() {
-    const session = make(id, `s${++opened}`, root);
+  const backend = (id, make) => ({ id, descriptor: { label: id }, detect: async () => ({ installed: true }), async open(target) {
+    const session = make(id, target.sessionId ?? `s${++opened}`, root);
     sessions.set(`${id}/${session.ref.sessionId}`, session);
     return session;
   } });
@@ -113,8 +113,9 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
       { type: 'pending.changed', items: items('b', 'c') },
     ]);
 
+    // Dispatch waits for the persisted claim so a restart cannot send the same input twice.
     session.finish();
-    assert.deepEqual(session.submitted, ['a', 'b']);
+    await t.waitFor(() => assert.deepEqual(session.submitted, ['a', 'b']));
     await tick();
     // Claimed as its user row appears, just before it.
     const claimedB = seen.findIndex(event => event.type === 'pending.changed' && event.claimed?.[0] === 'b');
@@ -123,9 +124,8 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     assert.equal(seen[claimedB + 1].id, 'b');
 
     session.finish();
-    await tick();
+    await t.waitFor(() => assert.deepEqual(pending().at(-1), { type: 'pending.changed', items: [], claimed: ['c'] }));
     assert.deepEqual(session.submitted, ['a', 'b', 'c']);
-    assert.deepEqual(pending().at(-1), { type: 'pending.changed', items: [], claimed: ['c'] });
     session.finish();
     await tick();
     assert.deepEqual(session.submitted, ['a', 'b', 'c']);
@@ -141,16 +141,14 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     for (const text of ['b', 'c', 'd']) await f.submit(key, text);
     session.refuse = { accepted: false, reason: 'busy', dropped: true };
     session.finish();
-    await tick();
-    assert.deepEqual(pending().find(event => event.dropped), { type: 'pending.changed', items: items('c', 'd'), dropped: ['b'] });
     // Nothing is sent again: the next one runs instead.
-    assert.deepEqual(session.submitted, ['a', 'b', 'c']);
+    await t.waitFor(() => assert.deepEqual(session.submitted, ['a', 'b', 'c']));
+    assert.deepEqual(pending().find(event => event.dropped), { type: 'pending.changed', items: items('c', 'd'), dropped: ['b'] });
     // An exception does not prove d never ran: it is not held for sending again.
     session.refuse = 'throw';
     session.finish();
-    await tick();
+    await t.waitFor(() => assert.deepEqual(pending().at(-1), { type: 'pending.changed', items: [], discarded: ['d'] }));
     assert.deepEqual(session.submitted, ['a', 'b', 'c', 'd']);
-    assert.deepEqual(pending().at(-1), { type: 'pending.changed', items: [], discarded: ['d'] });
     session.finish();
     await tick();
     assert.deepEqual(session.submitted, ['a', 'b', 'c', 'd']);
@@ -167,8 +165,7 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     assert.equal(receipt.outcome, 'confirmed');
     assert.deepEqual(receipt.stillQueued, ['b']);
     session.finish();
-    await tick();
-    assert.deepEqual(session.submitted, ['a', 'b']);
+    await t.waitFor(() => assert.deepEqual(session.submitted, ['a', 'b']));
 
     await f.submit(key, 'c');
     const next = { instanceId: target.instanceId, turnToken: f.hub.liveSessions()[0].activeTurn.turnToken };
@@ -177,6 +174,20 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     session.finish();
     await tick();
     assert.deepEqual(session.submitted, ['a', 'b']);
+  });
+
+  test(`${name}: a queue claim interrupted by host shutdown is delivered only on resume`, async t => {
+    const f = fixture(t, Hub, commands, run);
+    const { key, session } = await f.open();
+    await f.hub.pauseQueue(key);
+    ok(await f.submit(key, 'later'));
+    await f.hub.resumeQueue(key);
+    await f.hub.close(key, { preserveQueue: true });
+    assert.deepEqual(session.submitted, []);
+
+    const { backendId, sessionId } = session.ref;
+    await f.hub.start({ backendId, target: { kind: 'resume', sessionId, cwd: session.cwd } });
+    await t.waitFor(() => assert.deepEqual(f.sessions.get(key).submitted, ['later']));
   });
 
   test(`${name}: a late attach sees the queue; closing forgets it, an agent exit drops it`, async t => {
@@ -218,7 +229,7 @@ for (const [name, Hub, commands, run] of [['host', HostHub, hostCommands, hostRu
     assert.equal(f.hub.liveSessions().length, 1);
     answer.resolve({ stillQueued: [], outcome: 'confirmed' });
     assert.deepEqual(ok(await cancelling).stillQueued, ['b']);
-    assert.deepEqual(session.submitted, ['a', 'b']);
+    await t.waitFor(() => assert.deepEqual(session.submitted, ['a', 'b']));
   });
 
   test(`${name}: the queue has a cap, past which input is refused, not held`, async t => {

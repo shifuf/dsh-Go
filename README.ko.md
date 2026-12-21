@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ccch1mneyyy/dsh-go/releases/latest"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8%2B-4B67B4?style=flat-square&logo=android&logoColor=white&labelColor=2B3245"></a>
+  <a href="https://github.com/shifuf/dsh-Go/releases/latest"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8%2B-4B67B4?style=flat-square&logo=android&logoColor=white&labelColor=2B3245"></a>
   <a href="app/ios/README.md"><img alt="iOS 15+" src="https://img.shields.io/badge/iOS-15%2B-4B67B4?style=flat-square&logo=apple&logoColor=white&labelColor=2B3245"></a>
   <a href="app/ohos/README.md"><img alt="HarmonyOS 7+" src="https://img.shields.io/badge/HarmonyOS-7%2B-4B67B4?style=flat-square&labelColor=2B3245"></a>
   <a href="docs/design/desktop.md"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-4B67B4?style=flat-square&logo=windows&logoColor=white&labelColor=2B3245"></a>
@@ -29,7 +29,7 @@
 
 <a id="download"></a>
 <p align="center">
-  <a href="https://github.com/ccch1mneyyy/dsh-go/releases/latest"><img alt="GitHub Releases 다운로드" src="https://img.shields.io/badge/GitHub%20Releases-Download-4B67B4?style=for-the-badge&logo=github&logoColor=white&labelColor=2B3245"></a>&emsp;<a href="https://go.chimneys.ai/download"><img alt="go.chimneys.ai 다운로드" src="https://img.shields.io/badge/go.chimneys.ai-Download%20page-4B67B4?style=for-the-badge&labelColor=2B3245"></a>&emsp;<a href="https://github.com/ccch1mneyyy/dsh-go/stargazers"><img alt="GitHub 스타" src="https://img.shields.io/github/stars/ccch1mneyyy/dsh-go?style=for-the-badge&logo=github&label=Star&color=4B67B4&labelColor=2B3245"></a>
+  <a href="https://github.com/shifuf/dsh-Go/releases/latest"><img alt="GitHub Releases 다운로드" src="https://img.shields.io/badge/GitHub%20Releases-Download-4B67B4?style=for-the-badge&logo=github&logoColor=white&labelColor=2B3245"></a>&emsp;<a href="https://go.chimneys.ai/download"><img alt="go.chimneys.ai 다운로드" src="https://img.shields.io/badge/go.chimneys.ai-Download%20page-4B67B4?style=for-the-badge&labelColor=2B3245"></a>&emsp;<a href="https://github.com/shifuf/dsh-Go/stargazers"><img alt="GitHub 스타" src="https://img.shields.io/github/stars/shifuf/dsh-Go?style=for-the-badge&logo=github&label=Star&color=4B67B4&labelColor=2B3245"></a>
 </p>
 
 <p align="center">
@@ -116,7 +116,7 @@
 
 ## 설치
 
-- **Android (8.0+):** [GitHub Releases](https://github.com/ccch1mneyyy/dsh-go/releases/latest) 또는 [go.chimneys.ai](https://go.chimneys.ai/download)에서 `arm64` APK 다운로드(앱 내 업데이트 지원).
+- **Android (8.0+):** [GitHub Releases](https://github.com/shifuf/dsh-Go/releases/latest) 또는 [go.chimneys.ai](https://go.chimneys.ai/download)에서 `arm64` APK 다운로드(앱 내 업데이트 지원).
 - **iOS (15.0+):** Releases의 `*-ios-unsigned.ipa`를 직접 서명하거나 [app/ios/README.md](app/ios/README.md)에 따라 빌드합니다.
 - **HarmonyOS (7.0 / API 26+):** Releases의 `*-ohos-unsigned.hap`을 사이드로드합니다([첫 기기 가이드](docs/design/harmonyos/first-device.md) · [app/ohos/README.md](app/ohos/README.md)).
 - **Windows (x64):** `dsh-go-windows-x64-*.zip` 압축을 풀고 바로 실행합니다(Node 22·VC++ 런타임 내장, 휴대폰 QR 스캔으로 LAN 페어링).
@@ -130,7 +130,7 @@
 - **Android** (Linux x86_64; 사전 요구 사항은 [CONTRIBUTING.en.md](CONTRIBUTING.en.md) 참고):
 
 ```bash
-git clone https://github.com/ccch1mneyyy/dsh-go.git && cd dsh-go
+git clone https://github.com/shifuf/dsh-Go.git && cd dsh-go
 bash tooling/setup-toolchain.sh && source tooling/env.sh
 bash runtime/build-runtime.sh arm64-v8a
 bash tooling/build-apk.sh -f arm64 --no-companion
@@ -159,7 +159,7 @@ AI 응답과 도구 호출은 틀리거나 신뢰할 수 없는 페이지·파�
 
 ## 커뮤니티 및 기여
 
-현재 외부 Pull Request는 받지 않습니다. 버그 제보와 제안은 [Issues](https://github.com/ccch1mneyyy/dsh-go/issues)로 남겨 주세요([CONTRIBUTING.en.md](CONTRIBUTING.en.md)). 플러그인 개발은 [가이드](docs/plugins/en/README.md)와 [SDK](sdk/plugin-kit/README.en.md)에서 시작할 수 있고, 보안 문제는 [SECURITY.en.md](SECURITY.en.md)로 비공개 제보해 주세요.
+현재 외부 Pull Request는 받지 않습니다. 버그 제보와 제안은 [Issues](https://github.com/shifuf/dsh-Go/issues)로 남겨 주세요([CONTRIBUTING.en.md](CONTRIBUTING.en.md)). 플러그인 개발은 [가이드](docs/plugins/en/README.md)와 [SDK](sdk/plugin-kit/README.en.md)에서 시작할 수 있고, 보안 문제는 [SECURITY.en.md](SECURITY.en.md)로 비공개 제보해 주세요.
 
 <a id="community"></a>
 
@@ -174,7 +174,7 @@ AI 응답과 도구 호출은 틀리거나 신뢰할 수 없는 페이지·파�
 
 - **코드:** 핵심 코드는 [AGPL-3.0](LICENSE), `sdk/`와 `examples/`는 **MIT**입니다. 서드파티 고지는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있습니다.
 - **브랜드 및 에셋:** DSH Go 이름, 로고, 마스코트(디피·고래소녀)는 AGPL-3.0 범위에 포함되지 않으며, 수정 배포 시 자체 이름과 에셋을 써야 합니다([ASSETS.md](ASSETS.md)).
-- **파생 프로젝트:** 학습이나 개인 호스팅용 포크는 환영합니다. 파생 제품을 배포하기 전에 [Issues](https://github.com/ccch1mneyyy/dsh-go/issues)나 [커뮤니티](#community)를 통해 [ccch1mneyyy](https://github.com/ccch1mneyyy)에게 알려 주시고 원본 저장소를 표시해 주세요.
+- **파생 프로젝트:** 학습이나 개인 호스팅용 포크는 환영합니다. 파생 제품을 배포하기 전에 [Issues](https://github.com/shifuf/dsh-Go/issues)나 [커뮤니티](#community)를 통해 [ccch1mneyyy](https://github.com/ccch1mneyyy)에게 알려 주시고 원본 저장소를 표시해 주세요.
 - **감사:** [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), [DSH-TUI](https://github.com/ccch1mneyyy/dsh-TUI), [ds-harness-remote](https://github.com/liguobao/ds-harness-remote).
 
 <p align="center"><sub>DSH Go는 비공식 커뮤니티 클라이언트이며 DeepSeek과 제휴하거나 승인받은 프로젝트가 아닙니다.</sub></p>

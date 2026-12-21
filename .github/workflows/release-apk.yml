@@ -1,16 +1,13 @@
-# Builds the APKs a release ships: the signed arm64 package, plus the debug one
-# the beta channel hands out. Neither needs a GitHub-hosted runner, so this runs
-# on the self-hosted one and never queues behind the free tier.
+# Builds the APKs a release ships on the repository's dedicated self-hosted runner.
 #
 # The two keystores come from repository secrets and are written under
 # RUNNER_TEMP, which the runner deletes; a job that ends early still leaves
 # nothing behind because the last step removes them first.
 name: Release APK
 
-# Release publishing runs through `services/share-worker/scripts/publish-release.sh`
-# so GitHub Release, R2 and dl.chimneys.ai all serve the exact same signed APK
-# and SHA256SUMS. Keep this workflow manual (`workflow_dispatch`) so publishing
-# a release does not rebuild and `--clobber` its APK with a different versionCode.
+# The manual workflow builds the APK and can attach it to a GitHub Release.
+# The multi-route download page and R2 publication remain in
+# `services/share-worker/scripts/publish-release.sh`.
 on:
   workflow_dispatch:
     inputs:
@@ -38,23 +35,29 @@ concurrency:
 
 env:
   TZ: Asia/Shanghai
-  # Self-hosted Linux runners share one host and clean checkouts between jobs:
-  # disable Gradle VFS watching (avoids "Already watching path" daemon crashes),
-  # skip the background daemon, and bound workers so parallel CI does not OOM.
+  # The runner uses Bash for the repository's shell build scripts.
   GRADLE_OPTS: -Xmx2560m -XX:MaxMetaspaceSize=768m -XX:ReservedCodeCacheSize=256m -Dorg.gradle.daemon=false -Dorg.gradle.vfs.watch=false -Dorg.gradle.workers.max=2
 
 jobs:
   apk:
     name: Build the release and debug APKs
-    # The only runner carrying this label, so a release does not wait behind
-    # the CI queue on the other two. It still takes CI jobs when idle.
     runs-on: [self-hosted, dsh-go-release]
     timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+
+      - name: Configure Android and Flutter
+        run: |
+          set -euo pipefail
+          : "${ANDROID_HOME:?ANDROID_HOME is required on the self-hosted runner}"
+          : "${FLUTTER_ROOT:?FLUTTER_ROOT is required on the self-hosted runner}"
+          printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_ROOT" > app/android/local.properties
 
       - name: Read the version name
         id: version
@@ -65,13 +68,11 @@ jobs:
           [ -n "$name" ] || { echo 'No version name' >&2; exit 1; }
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
-      # The licensed pack is 4.5 MB, past the 48 KB secret limit, so it lives
-      # on the runner (DSH_COMPANION_PACK points elsewhere if needed). Fail here
-      # with the path rather than halfway through the build.
+      # The licensed pack is kept outside git on this repository's runner.
       - name: Find the companion pack
         run: |
           set -euo pipefail
-          pack="${DSH_COMPANION_PACK:-$HOME/keys/dsh-go/companion-pack-whale-girl.zip}"
+          pack="${DSH_COMPANION_PACK:-/mnt/d/dev/dsh-build/actions-runner-dsh-go/companion-pack-whale-girl.zip}"
           if [ ! -f "$pack" ]; then
             echo "No companion pack at $pack on this runner." >&2
             echo "Release builds embed it; --no-companion is not what a release ships." >&2
@@ -122,8 +123,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: runtime/.cache
-          key: runtime-downloads-v1-${{ hashFiles('runtime/build-runtime.sh', 'runtime/locks/**') }}
-          restore-keys: runtime-downloads-v1-
+          key: runtime-${{ runner.os }}-${{ hashFiles('runtime/build-runtime.sh', 'runtime/locks/**') }}
+          restore-keys: |
+            runtime-${{ runner.os }}-
 
       - name: Build the arm64 runtime
         run: bash runtime/build-runtime.sh arm64-v8a
@@ -139,6 +141,13 @@ jobs:
         env:
           VERSION_NAME: ${{ steps.version.outputs.name }}
         run: tooling/build-apk.sh --keep-daemon --build-name "$VERSION_NAME"
+
+      - name: Prepare the release manifest
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          set -euo pipefail
+          python3 tooling/release_assets.py --version "$VERSION_NAME" --out release-dist --delta-from 0
 
       # Android generates a fresh debug key when none exists, and a beta build
       # signed with that one would not install over an earlier beta build. Use
@@ -182,7 +191,8 @@ jobs:
             debug_apk="dsh-go-$VERSION_NAME-arm64-debug.apk"
             mv "$out/app-arm64-debug.apk" "$out/$debug_apk"
           fi
-          (cd "$out" && sha256sum "$release_apk" ${debug_apk:+"$debug_apk"} > SHA256SUMS)
+          cp release-dist/update.json "$out/update.json"
+          cp release-dist/SHA256SUMS "$out/SHA256SUMS"
           {
             echo "release=$release_apk"
             echo "debug=$debug_apk"
@@ -201,6 +211,7 @@ jobs:
           path: |
             ${{ steps.assets.outputs.out }}/dsh-go-*.apk
             ${{ steps.assets.outputs.out }}/SHA256SUMS
+            ${{ steps.assets.outputs.out }}/update.json
           retention-days: 14
 
       - name: Attach them to the release
@@ -216,6 +227,8 @@ jobs:
           assets=("$OUT/$RELEASE_APK")
           [ -n "$DEBUG_APK" ] && assets+=("$OUT/$DEBUG_APK")
           assets+=("$OUT/SHA256SUMS")
+          gh release view "v$VERSION_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "v$VERSION_NAME" --repo "$GITHUB_REPOSITORY" --title "DSH Go $VERSION_NAME" --generate-notes
           gh release upload "v$VERSION_NAME" \
             "${assets[@]}" \
-            --clobber --repo "$GITHUB_REPOSITORY"
+            "$OUT/update.json" --clobber --repo "$GITHUB_REPOSITORY"

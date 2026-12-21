@@ -3,3 +3,5 @@ tooling/ios/phone-self-runner/*.patch -text
 runtime/tawcroot/*.diff -text
 runtime/patches/**/*.diff -text
 runtime/build-runtime.sh text eol=lf
+tooling/*.sh text eol=lf
+.github/workflows/*.yml text eol=lf

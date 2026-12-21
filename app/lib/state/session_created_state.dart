@@ -10,6 +10,7 @@
 // A fork copies its source's first events, so it sorts by its source's time.
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -39,8 +40,10 @@ class SessionCreatedController extends Notifier<Map<String, DateTime>> {
   bool _loaded = false;
   final Set<String> _asking = {};
   final Set<String> _failed = {};
-  final List<String> _queue = [];
+  final _queue = Queue<String>();
+  final _pending = <String, DateTime>{};
   int _workers = 0;
+  Timer? _publishTimer;
   Timer? _flush;
 
   static String keyFor(HostRef host) => 'drawer.created.${host.kind.name}.${host.id}';
@@ -57,7 +60,15 @@ class SessionCreatedController extends Notifier<Map<String, DateTime>> {
     _asking.clear();
     _failed.clear();
     _queue.clear();
-    ref.onDispose(() => _flush?.cancel());
+    _publishTimer?.cancel();
+    _publishTimer = null;
+    _pending.clear();
+    ref.onDispose(() {
+      _publishTimer?.cancel();
+      _publishTimer = null;
+      _pending.clear();
+      _flush?.cancel();
+    });
     unawaited(_load(key));
     return const {};
   }
@@ -85,9 +96,8 @@ class SessionCreatedController extends Notifier<Map<String, DateTime>> {
   /// Fetches the creation time of each of [ids] not known yet.
   void ensure(Iterable<String> ids) {
     for (final id in ids) {
-      if (state.containsKey(id) || _asking.contains(id) || _failed.contains(id)) continue;
-      _asking.add(id);
-      _queue.add(id);
+      if (state.containsKey(id) || _pending.containsKey(id) || _failed.contains(id)) continue;
+      if (_asking.add(id)) _queue.add(id);
     }
     _pump();
   }
@@ -98,7 +108,7 @@ class SessionCreatedController extends Notifier<Map<String, DateTime>> {
     if (fetch == null) return;
     final owner = ref;
     while (_workers < parallel && _queue.isNotEmpty) {
-      final id = _queue.removeAt(0);
+      final id = _queue.removeFirst();
       if (state.containsKey(id)) {
         _asking.remove(id);
         continue;
@@ -120,13 +130,29 @@ class SessionCreatedController extends Notifier<Map<String, DateTime>> {
           if (at == null) {
             _failed.add(id);
           } else {
-            state = {...state, id: at};
-            _scheduleSave();
+            _pending[id] = at;
           }
         }
         _pump();
       }());
     }
+    // Each publication re-sorts the drawer. Drain immediately, but don't let
+    // one slow read hold back an entire batch or reset its deadline.
+    if (_pending.isEmpty) return;
+    if (_asking.isEmpty) {
+      _publish();
+    } else {
+      _publishTimer ??= Timer(const Duration(milliseconds: 100), _publish);
+    }
+  }
+
+  void _publish() {
+    _publishTimer?.cancel();
+    _publishTimer = null;
+    final next = {...state, ..._pending};
+    _pending.clear();
+    state = next;
+    _scheduleSave();
   }
 
   void _scheduleSave() {

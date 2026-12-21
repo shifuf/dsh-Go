@@ -39,6 +39,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.os.Trace
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAppIdentity
+import io.github.ccch1mneyyy.dsh_app.phone.SystemAppLaunches
 import io.github.ccch1mneyyy.dsh_app.phone.TargetInfo
 import io.github.ccch1mneyyy.dsh_app.phone.WriteKind
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillClippedSources
@@ -929,7 +930,7 @@ class PrivilegedDisplayCore internal constructor(
 
     private fun resolveLaunch(pkg: String, expected: PhoneAppIdentity?): OpenTarget {
         val pm = privileged.packageManager
-        val intent = runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull()
+        val intent = runCatching { SystemAppLaunches.intent(pm, pkg) }.getOrNull()
         if (intent == null && display == null) throw Fault("notLaunchable")
         val activity = intent?.let { runCatching { pm.resolveActivity(it, 0)?.activityInfo }.getOrNull() }
         if (activity != null && activity.packageName != pkg) throw Fault("targetIdentityChanged")

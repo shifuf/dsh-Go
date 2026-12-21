@@ -11,7 +11,7 @@ const replayViewerPage = r'''<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-e8xXjviDvy6rniQBfIzuyjs+lrzHeV6UiAuXdX5I2Qg='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-c6J/F+XgFpRfWv1t6S+1lSihf0VMtA7XE2wb6/1hU0I='; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="color-scheme" content="light dark">
 <title>__DSHGO_TITLE__</title>
 <style>/* dsh-go conversation viewer (viewer.js). Shared by the landing page and the
@@ -1280,7 +1280,7 @@ const replayViewerPage = r'''<!doctype html>
     }
     if (opts.download !== false) {
       var dl = el('a', 'dv-btn ' + (opts.appLink ? 'dv-secondary' : 'dv-primary'), tr('download'));
-      dl.href = opts.download || 'https://github.com/ccch1mneyyy/dsh-go/releases/latest';
+      dl.href = opts.download || 'https://github.com/shifuf/dsh-Go/releases/latest';
       dl.rel = 'noopener';
       dl.target = '_blank';
       actions.appendChild(dl);
@@ -1955,7 +1955,7 @@ const replayViewerPage = r'''<!doctype html>
       opener(host);
     } catch (e) {
       var dl = el('a', 'dv-btn dv-secondary', tr('download'));
-      dl.href = 'https://github.com/ccch1mneyyy/dsh-go/releases/latest';
+      dl.href = 'https://github.com/shifuf/dsh-Go/releases/latest';
       dl.rel = 'noopener';
       card(host, errorText(e), null, dl);
     }
@@ -1998,4 +1998,4 @@ DshgoViewer.boot();
 ''';
 
 /// What the page was built from (test/share_code/replay_viewer_sync_test.dart).
-const replayViewerSourceHash = '0cd8e665d47c7b51a809a078b82ff2de0b91218e4f26584468e1a1955053e307';
+const replayViewerSourceHash = '0ab56307edec457dcf03f5149970baadc1540c2a7c1471057680250037abc0ae';

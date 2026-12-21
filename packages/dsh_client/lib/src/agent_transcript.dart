@@ -225,6 +225,9 @@ class AgentTranscript {
   var _cursor = 0;
   var _toastId = 0;
   int? _openTurn;
+  List<ChatItem>? _itemsSnapshot;
+  List<ChatItem>? _streamPrefix;
+  List<TurnTrace>? _turnsSnapshot;
 
   /// `idle` / `running` / `requires-action` / `disposed`.
   String status = 'idle';
@@ -247,8 +250,24 @@ class AgentTranscript {
   /// Bumped when the command list changed: the screen reads it again.
   int commandsRevision = 0;
 
-  List<ChatItem> get items => [for (final key in _order) _items[key]!];
-  List<TurnTrace> get turns => [for (final turn in _turns.values) turn.trace()];
+  /// Stable read-only snapshot until a row is inserted, replaced or removed.
+  List<ChatItem> get items => _itemsSnapshot ??= _snapshotItems();
+
+  List<ChatItem> _snapshotItems() {
+    if (_order.isEmpty) return const [];
+    final last = _items[_order.last]!;
+    if (last is AssistantChatItem && last.streaming || last is ToolChatItem && last.status == ToolStatus.streaming) {
+      final history = _streamPrefix ??= List<ChatItem>.unmodifiable(
+        _order.take(_order.length - 1).map((key) => _items[key]!),
+      );
+      return LiveChatItems.withTail(history, [last]);
+    }
+    _streamPrefix = null;
+    return List.unmodifiable(_order.map((key) => _items[key]!));
+  }
+
+  /// Text deltas and side state do not rebuild turn traces.
+  List<TurnTrace> get turns => _turnsSnapshot ??= List.unmodifiable(_turns.values.map((turn) => turn.trace()));
   List<ApprovalRequest> get approvals => _approvals.values.toList(growable: false);
   List<UserQuestionRequest> get questions => _questions.values.toList(growable: false);
   Map<String, AgentLane> get lanes => _lanes;
@@ -320,6 +339,9 @@ class AgentTranscript {
   }
 
   void _clear() {
+    _itemsSnapshot = null;
+    _streamPrefix = null;
+    _turnsSnapshot = null;
     _order.clear();
     _items.clear();
     _attemptRow.clear();
@@ -373,13 +395,22 @@ class AgentTranscript {
   _Turn? _turnOf(JsonMap event) => _turns[asInt(event['turn']) ?? _openTurn ?? -1];
 
   void _put(String key, ChatItem item) {
+    _itemsSnapshot = null;
+    // A new row, or a late update to any earlier message, changes the prefix.
+    if (key != _order.lastOrNull) _streamPrefix = null;
     if (!_items.containsKey(key)) _order.add(key);
     _items[key] = item;
   }
 
   void _remove(String key) {
-    if (_items.remove(key) != null) _order.remove(key);
+    if (_items.remove(key) != null) {
+      _itemsSnapshot = null;
+      _streamPrefix = null;
+      _order.remove(key);
+    }
   }
+
+  void _turnChanged() => _turnsSnapshot = null;
 
   void _notice(String kind, String text, {String? key}) {
     final existing = key == null ? null : _noticeKeys[key];
@@ -438,7 +469,8 @@ class AgentTranscript {
       case 'turn.start':
         final number = asInt(event['turn']) ?? (_turns.keys.lastOrNull ?? 0) + 1;
         _openTurn = number;
-        _turns[number] = _Turn(number, ++_cursor, _time(event));
+        _turns[number] = _Turn(number, ++_cursor, _time(event), _turnChanged);
+        _turnChanged();
         if (status != 'requires-action') status = 'running';
       case 'turn.end':
         _turnEnd(event);
@@ -1317,10 +1349,27 @@ class _Normal {
 /// One turn as it builds: bounds in the transcript's seq space, a model
 /// span per reported usage, a tool span per call.
 class _Turn {
-  _Turn(this.number, this.startSeq, this.start);
+  _Turn(this.number, this._startSeq, this.start, this._onChanged);
 
   final int number;
-  int startSeq;
+  int _startSeq;
+  final void Function() _onChanged;
+  TurnTrace? _trace;
+
+  int get startSeq => _startSeq;
+  set startSeq(int value) {
+    if (_startSeq == value) return;
+    _startSeq = value;
+    _changed();
+  }
+
+  // A closed turn may still receive usage or a late tool result. Invalidate
+  // at every trace mutation rather than treating a completed turn as frozen.
+  void _changed() {
+    _trace = null;
+    _onChanged();
+  }
+
   final DateTime start;
   bool hasContent = false;
   int? endSeq;
@@ -1330,6 +1379,7 @@ class _Turn {
   final _tools = <String, int>{};
 
   void span({required int seq, required DateTime time, required TokenUsage? usage, String? model}) {
+    _changed();
     final models = spans.where((s) => s.kind == TraceKind.model);
     spans.add(
       TraceSpan(
@@ -1345,6 +1395,7 @@ class _Turn {
   }
 
   void tool(int seq, DateTime time, String callId, String name, String arguments) {
+    _changed();
     _tools[callId] = spans.length;
     spans.add(
       TraceSpan(
@@ -1362,6 +1413,7 @@ class _Turn {
   void toolEnd(String? callId, DateTime time, bool failed) {
     final index = callId == null ? null : _tools[callId];
     if (index == null) return;
+    _changed();
     final span = spans[index];
     spans[index] = TraceSpan(
       kind: span.kind,
@@ -1377,12 +1429,13 @@ class _Turn {
   }
 
   void close(int seq, DateTime time, TurnEndReason reason) {
+    _changed();
     endSeq = seq;
     end = time;
     this.reason = reason;
   }
 
-  TurnTrace trace() => TurnTrace(
+  TurnTrace trace() => _trace ??= TurnTrace(
     turn: number,
     startSeq: startSeq,
     start: start,

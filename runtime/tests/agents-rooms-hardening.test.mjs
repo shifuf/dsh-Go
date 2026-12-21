@@ -424,7 +424,7 @@ test('a stale interrupt preserves the current follow-up queue', async t => {
   await submit(key, 'current'); await submit(key, 'queued');
   assert.equal((await hub.cancel(key, 'interrupt', { instanceId, turnToken: activeTurn.turnToken })).outcome, 'skipped');
   sessions[0].finish();
-  await tick();
+  await until(() => sessions[0].submitted.length === 3);
   assert.deepEqual(sessions[0].submitted, ['old', 'current', 'queued']);
 });
 

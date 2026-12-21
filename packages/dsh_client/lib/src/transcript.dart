@@ -366,11 +366,9 @@ class ChatTranscript {
           latest[draft.rowKey] = draft;
         }
       }
-      tail = [
-        for (final draft in _drafts.values) ...draft.items(useRowKey: identical(latest[draft.rowKey], draft)),
-      ];
+      tail = [for (final draft in _drafts.values) ...draft.items(useRowKey: identical(latest[draft.rowKey], draft))];
     }
-    return _items = LiveChatItems._(durable, tail);
+    return _items = LiveChatItems.withTail(durable, tail);
   }
 
   /// Applies one event; returns `true` when [items] may have changed.
@@ -594,7 +592,8 @@ final class SessionLogView extends IterableBase<SessionLogEvent> {
 /// prefix with the current streaming draft tail without copying the prefix on
 /// every chunk.
 final class LiveChatItems extends ListBase<ChatItem> {
-  LiveChatItems._(this._durable, this._drafts);
+  /// Both lists are snapshots. Callers must leave them unchanged after publication.
+  LiveChatItems.withTail(this._durable, this._drafts);
 
   final List<ChatItem> _durable;
   final List<ChatItem> _drafts;

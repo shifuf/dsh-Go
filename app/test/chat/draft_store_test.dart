@@ -92,6 +92,53 @@ void main() {
     container.dispose();
   });
 
+  test('nonempty typing updates the active draft without publishing every character', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final store = container.read(draftStoreProvider.notifier);
+    var publications = 0;
+    final subscription = container.listen<DraftState>(draftStoreProvider, (_, next) => publications++);
+    addTearDown(subscription.close);
+
+    for (var i = 1; i <= 20; i++) {
+      store.save('active', '草稿${'字' * i}', const []);
+    }
+
+    expect(publications, 1, reason: 'only the empty-to-nonempty edge needs a provider notification');
+    expect(container.read(draftStoreProvider).drafts['active']!.text, '草稿${'字' * 20}');
+    store.clear('active');
+    expect(publications, 2);
+    expect(container.read(draftStoreProvider).drafts, isEmpty);
+  });
+
+  test('composing selector follows whitespace and attachment edges during live typing', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final store = container.read(draftStoreProvider.notifier);
+    await store.flush();
+    final changes = <bool>[];
+    final subscription = container.listen(
+      draftStoreProvider.select((state) {
+        final draft = state.drafts['active'];
+        return draft != null && (draft.text.trimLeft().isNotEmpty || draft.attachments.isNotEmpty);
+      }),
+      (_, composing) => changes.add(composing),
+    );
+    addTearDown(subscription.close);
+
+    store.save('active', ' ', const []);
+    store.save('active', '草', const []);
+    store.save('active', '草稿', const []);
+    expect(changes, [true]);
+    store.save('active', '  ', const []);
+    expect(changes, [true, false]);
+    final image = DraftAttachment.sniff('图片.png', tinyPng);
+    store.save('active', '  ', [image]);
+    expect(changes, [true, false, true]);
+    store.clear('active');
+    expect(changes, [true, false, true, false]);
+  });
+
   testWidgets('switching conversations restores their own text and attachments', (tester) async {
     usePhoneView(tester);
     mockClipboard(tester);

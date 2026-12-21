@@ -24,6 +24,7 @@ import '../../state/artifacts.dart';
 import '../../state/attachments.dart' show DraftAttachment;
 import '../../state/chat_reveal.dart';
 import '../../state/chat_state.dart';
+import '../../state/unified_conversation_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/fork_prompt_receipt.dart' show firstOwnForkPrompt;
 import '../../companion/companion_reply.dart' show companionHasMarks, companionWithoutMarks;
@@ -307,7 +308,9 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     super.initState();
     widget.toTop?.onTap = _goToTop;
     final reveal = ref.read(chatRevealProvider);
-    if (reveal != null && reveal.sessionId == widget.sessionId && (reveal.promptSeq != null || reveal.messageId != null)) {
+    if (reveal != null &&
+        reveal.sessionId == widget.sessionId &&
+        (reveal.promptSeq != null || reveal.messageId != null)) {
       if (reveal.host == ref.read(activeHostProvider)) _openingVersion = reveal;
       _afterFrame(() => ref.read(chatRevealProvider.notifier).consumeVersion(reveal));
     }
@@ -458,25 +461,28 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     final previousKeys = _index;
     final previousSplit = _split;
     final hadSplit = _splitChosen;
-    final hadPending = previousRows.any((row) => row is PendingRow);
+    // deriveRows appends all visible pending prompts after the other rows.
+    final hadPending = previousRows.lastOrNull is PendingRow;
     final previousOldest = _oldestRowSeq;
-    _oldestRowSeq = s.items
-        .map(
-          (item) => switch (item) {
-            UserChatItem(:final seq) => seq,
-            AssistantChatItem(:final seq) => seq,
-            ToolChatItem(:final seq) => seq,
-            NoticeChatItem(:final seq) => seq,
-          },
-        )
-        .whereType<int>()
-        .firstOrNull;
-    final oldestCommand = s.commands.map((command) => command.seq).whereType<int>().firstOrNull;
-    if (oldestCommand != null) _oldestRowSeq = math.min(_oldestRowSeq ?? oldestCommand, oldestCommand);
-    // A page can restore an older turn boundary and fold existing items
-    // without adding a message or command of its own.
-    final oldestTurn = s.turns.firstOrNull?.startSeq;
-    if (oldestTurn != null) _oldestRowSeq = math.min(_oldestRowSeq ?? oldestTurn, oldestTurn);
+    _oldestRowSeq = s.oldestLoadedSeq;
+    if (_oldestRowSeq == null) {
+      _oldestRowSeq = s.items
+          .map(
+            (item) => switch (item) {
+              UserChatItem(:final seq) => seq,
+              AssistantChatItem(:final seq) => seq,
+              ToolChatItem(:final seq) => seq,
+              NoticeChatItem(:final seq) => seq,
+            },
+          )
+          .whereType<int>()
+          .firstOrNull;
+      final oldestCommand = s.commands.map((command) => command.seq).whereType<int>().firstOrNull;
+      if (oldestCommand != null) _oldestRowSeq = math.min(_oldestRowSeq ?? oldestCommand, oldestCommand);
+      // Synthetic states without a durable log still need turn-only anchors.
+      final oldestTurn = s.turns.firstOrNull?.startSeq;
+      if (oldestTurn != null) _oldestRowSeq = math.min(_oldestRowSeq ?? oldestTurn, oldestTurn);
+    }
     final prepended = previousOldest != null && _oldestRowSeq != null && _oldestRowSeq! < previousOldest;
     _rows = _rowCache.update(s, foldTurns: foldTurns, artifacts: artifacts, compactTools: compactTools);
     _index = _rowCache.index;
@@ -491,11 +497,12 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
       _historySliver = null;
     }
     _draftSays = draftSays;
-    // 被插话切开的轮:前几片的摘要行(`tp<轮起点>@<插话>`)跟最后一片一起收。
-    // 这一帧没建出来的(在屏幕外)不留到以后:翻回去时不该再播一遍。
-    if (_settling.isNotEmpty) _settlePieces(_settling, _rows, _index, _afterFrame);
     _autoAnswered = s.autoAnswered;
-    if (!identical(previousKeys, _index)) {
+    final structureChanged = !identical(previousKeys, _index);
+    if (structureChanged) {
+      // 被插话切开的轮:前几片的摘要行(`tp<轮起点>@<插话>`)跟最后一片一起收。
+      // 这一帧没建出来的(在屏幕外)不留到以后:翻回去时不该再播一遍。
+      if (_settling.isNotEmpty) _settlePieces(_settling, _rows, _index, _afterFrame);
       _markFresh(previousKeys, hadPending: hadPending, loading: s.loading);
     }
 
@@ -573,7 +580,7 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     if (_pinned) {
       _follow();
     } else {
-      final added = !s.loading && hadSplit
+      final added = structureChanged && !s.loading && hadSplit
           ? _countAddedTrailingRows(
               previousKeys,
               previousRows: previousRows,
@@ -925,7 +932,12 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
 
   @override
   Widget build(BuildContext context) {
-    final s = ref.watch(chatProvider(widget.sessionId));
+    final native = ref.watch(chatProvider(widget.sessionId));
+    final conversation = ref.watch(unifiedConversationProvider.select((s) => s.active));
+    final s =
+        conversation != null && conversation.messages.isNotEmpty && conversation.sessions['dsh']?.id == widget.sessionId
+        ? native.copyWith(items: conversation.displayItems('dsh', widget.sessionId, native.items))
+        : native;
     _running = s.running;
     final host = ref.watch(activeHostProvider);
     final versionFlags = widget.onResend == null
@@ -974,9 +986,8 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     final divider = themeStyle.components.turnDivider;
     final dividerColor = divider == ThemeTurnDivider.none ? null : Theme.of(context).colorScheme.outlineVariant;
     final fenceKey = ref.watch(
-      nativeMessageFencesProvider('dsh').select(
-        (fences) => fences.map((f) => '${f.package}/${f.id}:${f.languages.join('+')}').join(','),
-      ),
+      nativeMessageFencesProvider('dsh')
+          .select((fences) => fences.map((f) => '${f.package}/${f.id}:${f.languages.join('+')}').join(',')),
     );
     if (motion != _builtMotion ||
         locale != _builtLocale ||

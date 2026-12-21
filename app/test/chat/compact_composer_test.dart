@@ -55,6 +55,30 @@ Future<TextEditingController> _open(
 const _draft = 'first\nsecond\nthird\nfourth\nfifth\nsixth';
 
 void main() {
+  testWidgets('a high-density phone keeps the focused draft above the moving keyboard', (tester) async {
+    const physical = Size(1220, 2712);
+    const dpr = 3.0;
+    final input = await _open(tester, size: physical / dpr);
+    tester.view.devicePixelRatio = dpr;
+    tester.view.physicalSize = physical;
+    tester.view.viewPadding = const FakeViewPadding(top: 90, bottom: 66);
+    await tester.enterText(find.byType(TextField), _draft);
+    await pumpFrames(tester);
+    final focus = tester.widget<TextField>(find.byType(TextField)).focusNode!;
+    for (final inset in [0.0, 300.0, 731.0, 1043.0, 491.0, 0.0]) {
+      tester.view.padding = FakeViewPadding(top: 90, bottom: inset == 0 ? 66 : 0);
+      tester.view.viewInsets = FakeViewPadding(bottom: inset);
+      await tester.pump(const Duration(milliseconds: 16));
+      final composer = tester.getRect(find.byType(Composer));
+      expect(composer.bottom, closeTo((physical.height - inset) / dpr - (inset == 0 ? 30 : 16), 0.1));
+      expect(composer.top, greaterThan(90 / dpr));
+      expect(tester.widget<TextField>(find.byType(TextField)).maxLines, 6);
+      expect(input.text, _draft);
+      expect(focus.hasFocus, isTrue);
+      expect(tester.takeException(), isNull);
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('holding plus previews expansion in place; dragging away or cancellation keeps the draft', (
     tester,
   ) async {

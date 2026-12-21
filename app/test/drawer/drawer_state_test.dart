@@ -400,6 +400,70 @@ void main() {
   });
 
   group('creation times', () {
+    testWidgets('a burst publishes once while a slow read waits, then drains on the last failure', (tester) async {
+      final slow = Completer<DateTime?>();
+      final ids = [for (var i = 0; i < 1347; i++) 'session-$i'];
+      final calls = <String>[];
+      final c = ProviderContainer(
+        overrides: [
+          sessionCreatedFetcherProvider.overrideWithValue((id) {
+            calls.add(id);
+            return id == 'slow' ? slow.future : Future.value(_now);
+          }),
+        ],
+      );
+      addTearDown(c.dispose);
+      final counts = <int>[];
+      c.listen(sessionCreatedProvider, (_, dates) => counts.add(dates.length));
+      await tester.pump();
+      counts.clear();
+      final created = c.read(sessionCreatedProvider.notifier);
+      created.ensure(['slow', ...ids]);
+      await tester.pump();
+      created.ensure(ids);
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(calls, ['slow', ...ids], reason: 'unpublished results must not be fetched again');
+      expect(counts, [ids.length], reason: 'a slow request must not block other creation times');
+
+      created.ensure(['last']);
+      await tester.pump();
+      expect(counts, [ids.length]);
+      slow.complete(null);
+      await tester.pump();
+      expect(counts, [ids.length, ids.length + 1]);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(counts, hasLength(2));
+    });
+
+    testWidgets('changing hosts drops unpublished creation times and releases their ids', (tester) async {
+      final slow = Completer<DateTime?>();
+      var sharedCalls = 0;
+      final c = ProviderContainer(
+        overrides: [
+          sessionCreatedFetcherProvider.overrideWithValue((id) {
+            if (id == 'slow') return slow.future;
+            sharedCalls++;
+            return Future.value(_now.add(Duration(days: sharedCalls)));
+          }),
+        ],
+      );
+      addTearDown(c.dispose);
+      c.listen(sessionCreatedProvider, (_, _) {});
+      await tester.pump();
+      c.read(sessionCreatedProvider.notifier).ensure(['shared', 'slow']);
+      await tester.pump();
+      expect(c.read(sessionCreatedProvider), isEmpty);
+      c.read(activeHostProvider.notifier).select(HostRef.ssh('next-host'));
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(c.read(sessionCreatedProvider), isEmpty);
+      c.read(sessionCreatedProvider.notifier).ensure(['shared']);
+      await tester.pump();
+      expect(c.read(sessionCreatedProvider), {'shared': _now.add(const Duration(days: 2))});
+      slow.complete(_now);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(c.read(sessionCreatedProvider), {'shared': _now.add(const Duration(days: 2))});
+    });
+
     for (final oldFails in [false, true]) {
       test('host switch drains queued creation times after old ${oldFails ? 'failure' : 'success'}', () async {
         final old = [Completer<DateTime?>(), Completer<DateTime?>()];

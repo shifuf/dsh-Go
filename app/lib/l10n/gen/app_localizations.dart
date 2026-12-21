@@ -23204,7 +23204,7 @@ abstract class L10n {
   /// No description provided for @engineProvidersChatGptOfficial.
   ///
   /// In zh, this message translates to:
-  /// **'ChatGPT 官方订阅'**
+  /// **'Codex · ChatGPT 官方订阅'**
   String get engineProvidersChatGptOfficial;
 
   /// No description provided for @engineSubscriptionReconnectAccount.

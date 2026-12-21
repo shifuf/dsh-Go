@@ -22,6 +22,7 @@ import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/engine_settings_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/model_channels_state.dart';
 import 'package:dsh_app/state/plugins_state.dart';
 import 'package:dsh_app/state/risk_notice_store.dart';
 import 'package:dsh_app/state/sessions_state.dart';
@@ -252,16 +253,28 @@ DshGoContributions _multiBackendContribs() => DshGoContributions.fromJson({
           {'id': 'mnt-dsh', 'prefix': 'dsh', 'label': 'DshMention'},
         ],
         'message.actions': [
-          {'id': 'msg-dsh', 'label': 'DshMsgAction', 'targets': ['assistant', 'user', 'selection']},
+          {
+            'id': 'msg-dsh',
+            'label': 'DshMsgAction',
+            'targets': ['assistant', 'user', 'selection'],
+          },
         ],
         'message.fences': [
-          {'id': 'f-dsh', 'languages': ['extcard']},
+          {
+            'id': 'f-dsh',
+            'languages': ['extcard'],
+          },
         ],
         'session.actions': [
           {'id': 'ses-dsh', 'label': 'DshSessionAction'},
         ],
         'panels': [
-          {'id': 'pnl-dsh', 'title': 'DshPanel', 'placement': ['session.tab'], 'live': false},
+          {
+            'id': 'pnl-dsh',
+            'title': 'DshPanel',
+            'placement': ['session.tab'],
+            'live': false,
+          },
         ],
       },
     ),
@@ -272,22 +285,50 @@ DshGoContributions _multiBackendContribs() => DshGoContributions.fromJson({
       capabilities: ['attach', 'before-send', 'hooks'],
       extra: {
         'chat.header.actions': [
-          {'id': 'hdr-ext', 'label': 'ExtHeader', 'backends': ['external']},
+          {
+            'id': 'hdr-ext',
+            'label': 'ExtHeader',
+            'backends': ['external'],
+          },
         ],
         'emptyState.starters': [
-          {'id': 'st-ext', 'title': 'ExtStarter', 'subtitle': 'Runs on external', 'backends': ['external']},
+          {
+            'id': 'st-ext',
+            'title': 'ExtStarter',
+            'subtitle': 'Runs on external',
+            'backends': ['external'],
+          },
         ],
         'composer.actions': [
-          {'id': 'cap-ext', 'label': 'ExtCap', 'backends': ['external']},
+          {
+            'id': 'cap-ext',
+            'label': 'ExtCap',
+            'backends': ['external'],
+          },
         ],
         'composer.tools': [
-          {'id': 'tool-ext', 'label': 'ExtTool', 'backends': ['external']},
+          {
+            'id': 'tool-ext',
+            'label': 'ExtTool',
+            'backends': ['external'],
+          },
         ],
         'composer.strip': [
-          {'id': 'strip-ext', 'text': 'ExtStripLive', 'live': false, 'backends': ['external']},
+          {
+            'id': 'strip-ext',
+            'text': 'ExtStripLive',
+            'live': false,
+            'backends': ['external'],
+          },
         ],
         'composer.docks': [
-          {'id': 'dock-ext', 'title': 'ExtDock', 'live': false, 'defaultCollapsed': false, 'backends': ['external']},
+          {
+            'id': 'dock-ext',
+            'title': 'ExtDock',
+            'live': false,
+            'defaultCollapsed': false,
+            'backends': ['external'],
+          },
         ],
         'composer.commands': [
           {
@@ -299,10 +340,21 @@ DshGoContributions _multiBackendContribs() => DshGoContributions.fromJson({
             'backends': ['external'],
           },
           // Attempting to shadow built-in `/model`: must be ignored in favor of built-in.
-          {'id': 'cmd-shadow', 'name': 'model', 'label': 'FakeModel', 'description': 'Shadow', 'backends': ['external']},
+          {
+            'id': 'cmd-shadow',
+            'name': 'model',
+            'label': 'FakeModel',
+            'description': 'Shadow',
+            'backends': ['external'],
+          },
         ],
         'composer.mentions': [
-          {'id': 'mnt-ext', 'prefix': 'issue', 'label': 'Issues', 'backends': ['external']},
+          {
+            'id': 'mnt-ext',
+            'prefix': 'issue',
+            'label': 'Issues',
+            'backends': ['external'],
+          },
         ],
         'message.actions': [
           {
@@ -313,10 +365,18 @@ DshGoContributions _multiBackendContribs() => DshGoContributions.fromJson({
           },
         ],
         'message.fences': [
-          {'id': 'f-ext', 'languages': ['extcard'], 'backends': ['external']},
+          {
+            'id': 'f-ext',
+            'languages': ['extcard'],
+            'backends': ['external'],
+          },
         ],
         'session.actions': [
-          {'id': 'ses-ext', 'label': 'ExtSessionAction', 'backends': ['external']},
+          {
+            'id': 'ses-ext',
+            'label': 'ExtSessionAction',
+            'backends': ['external'],
+          },
         ],
         'panels': [
           {
@@ -335,7 +395,11 @@ DshGoContributions _multiBackendContribs() => DshGoContributions.fromJson({
       title: 'WildPlugin',
       extra: {
         'composer.actions': [
-          {'id': 'cap-wild', 'label': 'WildCap', 'backends': ['*']},
+          {
+            'id': 'cap-wild',
+            'label': 'WildCap',
+            'backends': ['*'],
+          },
         ],
       },
     ),
@@ -345,19 +409,41 @@ DshGoContributions _multiBackendContribs() => DshGoContributions.fromJson({
       title: 'CodexPlugin',
       extra: {
         'chat.header.actions': [
-          {'id': 'hdr-codex', 'label': 'CodexHdr', 'backends': ['codex']},
+          {
+            'id': 'hdr-codex',
+            'label': 'CodexHdr',
+            'backends': ['codex'],
+          },
         ],
         'composer.actions': [
-          {'id': 'cap-codex', 'label': 'CodexCap', 'backends': ['codex']},
+          {
+            'id': 'cap-codex',
+            'label': 'CodexCap',
+            'backends': ['codex'],
+          },
         ],
         'composer.tools': [
-          {'id': 'tool-codex', 'label': 'CodexTl', 'backends': ['codex']},
+          {
+            'id': 'tool-codex',
+            'label': 'CodexTl',
+            'backends': ['codex'],
+          },
         ],
         'composer.docks': [
-          {'id': 'dock-codex', 'title': 'CodexDock', 'live': false, 'defaultCollapsed': false, 'backends': ['codex']},
+          {
+            'id': 'dock-codex',
+            'title': 'CodexDock',
+            'live': false,
+            'defaultCollapsed': false,
+            'backends': ['codex'],
+          },
         ],
         'session.actions': [
-          {'id': 'ses-codex', 'label': 'CodexSessionAction', 'backends': ['codex']},
+          {
+            'id': 'ses-codex',
+            'label': 'CodexSessionAction',
+            'backends': ['codex'],
+          },
         ],
         'panels': [
           {
@@ -392,10 +478,7 @@ AgentChatView _agentView(
           cwd: '/work/demo',
           status: running ? 'running' : 'idle',
         ),
-  capabilities: AgentSessionCapabilities(
-    mode: 'default',
-    modes: agentKnownModes(backendId),
-  ),
+  capabilities: AgentSessionCapabilities(mode: 'default', modes: agentKnownModes(backendId)),
 );
 
 List<Override> _agentOverrides({
@@ -411,6 +494,7 @@ List<Override> _agentOverrides({
   sessionsProvider.overrideWith(() => FakeSessions()),
   engineSettingsProvider.overrideWith(_NoEngineSettings.new),
   agentBackendsProvider.overrideWith((ref) async => null),
+  modelChannelsProvider.overrideWith((ref) async => null),
   agentBackendChoiceProvider.overrideWith(() => _FixedChoice(backendId)),
   agentChatProvider.overrideWith(() => chat),
   settingsProvider.overrideWith(() => TestSettings()),
@@ -745,81 +829,82 @@ void main() {
   });
 
   group('AgentChatList message.fences and message.actions parity', () {
-    testWidgets('AgentChatList wraps messages in NativeMessageScope for zero-WebView fences and backend-filtered menus', (
-      tester,
-    ) async {
-      usePhoneView(tester);
-      final bridge = _AgentParityBridge(_multiBackendContribs());
-      final transcript = AgentTranscript()
-        ..apply([
-          {'type': 'user.message', 'seq': 1, 'id': 'u-req-1', 'text': 'show card'},
-          {
-            'type': 'assistant.message',
-            'seq': 2,
-            'attemptId': 'att1',
-            'blocks': [
-              {'type': 'text', 'text': 'Here is a plugin block:\n\n```extcard\nhello world\n```'},
-            ],
-          },
-        ]);
-      final userItem = transcript.items.whereType<UserChatItem>().single;
-      final assistantItem = transcript.items.whereType<AssistantChatItem>().single;
+    testWidgets(
+      'AgentChatList wraps messages in NativeMessageScope for zero-WebView fences and backend-filtered menus',
+      (tester) async {
+        usePhoneView(tester);
+        final bridge = _AgentParityBridge(_multiBackendContribs());
+        final transcript = AgentTranscript()
+          ..apply([
+            {'type': 'user.message', 'seq': 1, 'id': 'u-req-1', 'text': 'show card'},
+            {
+              'type': 'assistant.message',
+              'seq': 2,
+              'attemptId': 'att1',
+              'blocks': [
+                {'type': 'text', 'text': 'Here is a plugin block:\n\n```extcard\nhello world\n```'},
+              ],
+            },
+          ]);
+        final userItem = transcript.items.whereType<UserChatItem>().single;
+        final assistantItem = transcript.items.whereType<AssistantChatItem>().single;
 
-      final chat = _ScriptedAgentChat(_agentView('claude', sessionId: 's9', transcript: transcript));
+        final chat = _ScriptedAgentChat(_agentView('claude', sessionId: 's9', transcript: transcript));
 
-      await tester.pumpWidget(
-        testApp(
-          overrides: _agentOverrides(chat: chat, backendId: 'claude', bridge: bridge),
-          const AgentChatScreen(),
-        ),
-      );
-      await pumpFrames(tester, 8);
+        await tester.pumpWidget(
+          testApp(
+            overrides: _agentOverrides(chat: chat, backendId: 'claude', bridge: bridge),
+            const AgentChatScreen(),
+          ),
+        );
+        await pumpFrames(tester, 8);
 
-      // Zero-WebView message.fences rendered via ext-all (not dsh-only) with ext:claude:s9 scope.
-      expect(find.byType(NativeFenceBlock), findsOneWidget);
-      expect(find.text('ExtFence:claude:hello world'), findsOneWidget);
-      expect(bridge.fenceCalls, hasLength(1));
-      expect(bridge.fenceCalls.single.pkg, 'ext-all');
-      expect(
-        bridge.fenceCalls.single.scope,
-        DshGoScope(sessionId: 'ext:claude:s9', messageId: assistantItem.id, backend: 'claude'),
-      );
+        // Zero-WebView message.fences rendered via ext-all (not dsh-only) with ext:claude:s9 scope.
+        expect(find.byType(NativeFenceBlock), findsOneWidget);
+        expect(find.text('ExtFence:claude:hello world'), findsOneWidget);
+        expect(bridge.fenceCalls, hasLength(1));
+        expect(bridge.fenceCalls.single.pkg, 'ext-all');
+        expect(
+          bridge.fenceCalls.single.scope,
+          DshGoScope(sessionId: 'ext:claude:s9', messageId: assistantItem.id, backend: 'claude'),
+        );
 
-      // Assistant message plugin menu resolves via NativeMessageScope without touching DSH chatProvider.
-      final assistantCtx = tester.element(find.text('ExtFence:claude:hello world'));
-      final assistantGroups = nativeMessageMenuGroups(assistantCtx, assistantItem);
-      expect(assistantGroups, hasLength(1));
-      expect(assistantGroups.single.title, 'ExtHelper');
-      expect(assistantGroups.single.items.single.label, 'ExtMsgAction');
-      assistantGroups.single.items.single.onTap();
-      await pumpFrames(tester, 4);
-      expect(
-        bridge.invocations.last.scope,
-        DshGoScope(sessionId: 'ext:claude:s9', messageId: assistantItem.id, backend: 'claude'),
-      );
+        // Assistant message plugin menu resolves via NativeMessageScope without touching DSH chatProvider.
+        final assistantCtx = tester.element(find.text('ExtFence:claude:hello world'));
+        final assistantGroups = nativeMessageMenuGroups(assistantCtx, assistantItem);
+        expect(assistantGroups, hasLength(1));
+        expect(assistantGroups.single.title, 'ExtHelper');
+        expect(assistantGroups.single.items.single.label, 'ExtMsgAction');
+        assistantGroups.single.items.single.onTap();
+        await pumpFrames(tester, 4);
+        expect(
+          bridge.invocations.last.scope,
+          DshGoScope(sessionId: 'ext:claude:s9', messageId: assistantItem.id, backend: 'claude'),
+        );
 
-      // Selection toolbar also skips resolveMessageId for external backends.
-      final toolbarItems = nativeSelectionToolbarItems(
-        assistantCtx,
-        resolveMessageId: (_, _) => throw StateError('must not query DSH chatProvider for external backend'),
-        selected: 'selected snippet',
-        clearSelection: () {},
-      );
-      expect(toolbarItems, hasLength(1));
-      expect(toolbarItems.single.label, 'ExtMsgAction');
+        // Selection toolbar also skips resolveMessageId for external backends.
+        final toolbarItems = nativeSelectionToolbarItems(
+          assistantCtx,
+          resolveMessageId: (_, _) => throw StateError('must not query DSH chatProvider for external backend'),
+          selected: 'selected snippet',
+          clearSelection: () {},
+        );
+        expect(toolbarItems, hasLength(1));
+        expect(toolbarItems.single.label, 'ExtMsgAction');
 
-      // User message plugin menu resolves via NativeMessageScope with requestId.
-      final userCtx = tester.element(find.text('show card'));
-      final userGroups = nativeUserMessageMenuGroups(userCtx, userItem);
-      expect(userGroups, hasLength(1));
-      expect(userGroups.single.items.single.label, 'ExtMsgAction');
-      userGroups.single.items.single.onTap();
-      await pumpFrames(tester, 4);
-      expect(
-        bridge.invocations.last.scope,
-        const DshGoScope(sessionId: 'ext:claude:s9', messageId: 'u-req-1', backend: 'claude'),
-      );
-    });
+        // User message plugin menu resolves via NativeMessageScope with requestId.
+        final userCtx = tester.element(find.text('show card'));
+        final userGroups = nativeUserMessageMenuGroups(userCtx, userItem);
+        expect(userGroups, hasLength(1));
+        expect(userGroups.single.items.single.label, 'ExtMsgAction');
+        userGroups.single.items.single.onTap();
+        await pumpFrames(tester, 4);
+        expect(
+          bridge.invocations.last.scope,
+          const DshGoScope(sessionId: 'ext:claude:s9', messageId: 'u-req-1', backend: 'claude'),
+        );
+      },
+    );
   });
 
   group('AgentConversationPanel session.actions & panels(session.tab)', () {
@@ -954,6 +1039,7 @@ void main() {
             sessionsProvider.overrideWith(() => FakeSessions()),
             engineSettingsProvider.overrideWith(_NoEngineSettings.new),
             agentBackendsProvider.overrideWith((ref) async => null),
+            modelChannelsProvider.overrideWith((ref) async => null),
             agentBackendChoiceProvider.overrideWith(() => _FixedChoice('claude')),
             agentChatProvider.overrideWith(() => chat),
             selectedWorkspaceProvider.overrideWithValue(null),
@@ -1018,69 +1104,72 @@ void main() {
       expect(find.text('ExtSessionAction'), findsNothing);
     });
 
-    testWidgets('AgentChatScreen and AgentConversationPanel never cold-boot activeConnectionProvider, and nativeBridgeProvider updates reactively', (
-      tester,
-    ) async {
-      usePhoneView(tester);
-      debugDesktop = true;
-      addTearDown(() => debugDesktop = false);
+    testWidgets(
+      'AgentChatScreen and AgentConversationPanel never cold-boot activeConnectionProvider, and nativeBridgeProvider updates reactively',
+      (tester) async {
+        usePhoneView(tester);
+        debugDesktop = true;
+        addTearDown(() => debugDesktop = false);
 
-      // 1) Reactive nativeBridgeProvider: starts null without touching activeConnectionProvider,
-      // then automatically resolves once dshPresenceProvider reports running=true.
-      var reactiveConnBuilt = 0;
-      final presence = _ScriptedDshPresence(const DshPresence(installed: true, running: false));
-      final probe = ProviderContainer(
-        overrides: [
+        // 1) Reactive nativeBridgeProvider: starts null without touching activeConnectionProvider,
+        // then automatically resolves once dshPresenceProvider reports running=true.
+        var reactiveConnBuilt = 0;
+        final presence = _ScriptedDshPresence(const DshPresence(installed: true, running: false));
+        final probe = ProviderContainer(
+          overrides: [
+            activeHostProvider.overrideWith(() => _FixedHost(HostRef.thisComputer)),
+            agentBackendChoiceProvider.overrideWith(() => _FixedChoice('claude')),
+            dshPresenceProvider.overrideWith(() => presence),
+            activeConnectionProvider.overrideWith((ref) {
+              reactiveConnBuilt++;
+              return AsyncData<HostConnection?>(fakeConnection);
+            }),
+          ],
+        );
+        addTearDown(probe.dispose);
+        final bridgeSub = probe.listen(nativeBridgeProvider, (_, _) {});
+        addTearDown(bridgeSub.close);
+        await probe.read(dshPresenceProvider.future);
+        expect(probe.read(nativeBridgeProvider), isNull);
+        expect(reactiveConnBuilt, 0);
+
+        presence.setRunning(true);
+        expect(probe.read(nativeBridgeProvider), isNotNull);
+        expect(reactiveConnBuilt, 1);
+
+        // 2) Full AgentChatScreen + AgentConversationPanel render with ZERO activeConnectionProvider builds.
+        var uiConnBuilt = 0;
+        List<Override> commonOverrides() => [
           activeHostProvider.overrideWith(() => _FixedHost(HostRef.thisComputer)),
           agentBackendChoiceProvider.overrideWith(() => _FixedChoice('claude')),
-          dshPresenceProvider.overrideWith(() => presence),
+          dshPresenceProvider.overrideWith(
+            () => _ScriptedDshPresence(const DshPresence(installed: false, running: false)),
+          ),
           activeConnectionProvider.overrideWith((ref) {
-            reactiveConnBuilt++;
-            return AsyncData<HostConnection?>(fakeConnection);
+            uiConnBuilt++;
+            return const AsyncData<HostConnection?>(null);
           }),
-        ],
-      );
-      addTearDown(probe.dispose);
-      final bridgeSub = probe.listen(nativeBridgeProvider, (_, _) {});
-      addTearDown(bridgeSub.close);
-      await probe.read(dshPresenceProvider.future);
-      expect(probe.read(nativeBridgeProvider), isNull);
-      expect(reactiveConnBuilt, 0);
+          agentBackendsConnectionProvider.overrideWithValue(fakeConnection),
+          localConnectionProvider.overrideWith(NoLocalEngine.new),
+          sessionsProvider.overrideWith(() => FakeSessions()),
+          agentBackendsProvider.overrideWith((ref) async => null),
+          agentChatProvider.overrideWith(() => _ScriptedAgentChat(_agentView('claude', sessionId: 's1'))),
+          selectedWorkspaceProvider.overrideWithValue(null),
+          settingsProvider.overrideWith(() => TestSettings()),
+          riskNoticeStoreProvider.overrideWithValue(_TestRiskStore()),
+          uiOverridesProvider.overrideWithValue(UiOverrides(host: HostRef.thisComputer, config: const UiConfig())),
+        ];
 
-      presence.setRunning(true);
-      expect(probe.read(nativeBridgeProvider), isNotNull);
-      expect(reactiveConnBuilt, 1);
+        await tester.pumpWidget(testApp(overrides: commonOverrides(), const AgentChatScreen()));
+        await pumpFrames(tester, 6);
+        expect(uiConnBuilt, 0);
 
-      // 2) Full AgentChatScreen + AgentConversationPanel render with ZERO activeConnectionProvider builds.
-      var uiConnBuilt = 0;
-      List<Override> commonOverrides() => [
-        activeHostProvider.overrideWith(() => _FixedHost(HostRef.thisComputer)),
-        agentBackendChoiceProvider.overrideWith(() => _FixedChoice('claude')),
-        dshPresenceProvider.overrideWith(() => _ScriptedDshPresence(const DshPresence(installed: false, running: false))),
-        activeConnectionProvider.overrideWith((ref) {
-          uiConnBuilt++;
-          return const AsyncData<HostConnection?>(null);
-        }),
-        agentBackendsConnectionProvider.overrideWithValue(fakeConnection),
-        localConnectionProvider.overrideWith(NoLocalEngine.new),
-        sessionsProvider.overrideWith(() => FakeSessions()),
-        agentBackendsProvider.overrideWith((ref) async => null),
-        agentChatProvider.overrideWith(() => _ScriptedAgentChat(_agentView('claude', sessionId: 's1'))),
-        selectedWorkspaceProvider.overrideWithValue(null),
-        settingsProvider.overrideWith(() => TestSettings()),
-        riskNoticeStoreProvider.overrideWithValue(_TestRiskStore()),
-        uiOverridesProvider.overrideWithValue(UiOverrides(host: HostRef.thisComputer, config: const UiConfig())),
-      ];
-
-      await tester.pumpWidget(testApp(overrides: commonOverrides(), const AgentChatScreen()));
-      await pumpFrames(tester, 6);
-      expect(uiConnBuilt, 0);
-
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pumpWidget(testApp(overrides: commonOverrides(), const Scaffold(body: AgentConversationPanel())));
-      await pumpFrames(tester, 6);
-      expect(uiConnBuilt, 0);
-    });
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpWidget(testApp(overrides: commonOverrides(), const Scaffold(body: AgentConversationPanel())));
+        await pumpFrames(tester, 6);
+        expect(uiConnBuilt, 0);
+      },
+    );
   });
 
   group('P1-1 / P1-2 / P1-3 external-agent backend isolation & routing regressions', () {
@@ -1103,7 +1192,13 @@ void main() {
             capabilities: ['canvas'],
             extra: {
               'panels': [
-                {'id': 'fb', 'title': 'ExtFallback', 'placement': ['session.tab'], 'live': false, 'backends': ['external']},
+                {
+                  'id': 'fb',
+                  'title': 'ExtFallback',
+                  'placement': ['session.tab'],
+                  'live': false,
+                  'backends': ['external'],
+                },
               ],
               'canvases': [
                 {
@@ -1161,7 +1256,10 @@ void main() {
       expect(find.text('FallbackForClaude'), findsOneWidget);
       expect(
         bridge.viewCalls.any(
-          (c) => c.pkg == 'ext-viz' && c.id == 'fb' && c.scope == const DshGoScope(sessionId: 'ext:claude:s5', backend: 'claude'),
+          (c) =>
+              c.pkg == 'ext-viz' &&
+              c.id == 'fb' &&
+              c.scope == const DshGoScope(sessionId: 'ext:claude:s5', backend: 'claude'),
         ),
         isTrue,
       );
@@ -1194,190 +1292,197 @@ void main() {
       expect(termPage.cwd, '/repo/ext');
     });
 
-    testWidgets('ChangeCard & AgentConversationPanel isolate external diffs, mount overview.cards and session.tab canvases', (
-      tester,
-    ) async {
-      usePhoneView(tester);
-      debugNativeCanvasWebView = false;
-      addTearDown(() => debugNativeCanvasWebView = null);
+    testWidgets(
+      'ChangeCard & AgentConversationPanel isolate external diffs, mount overview.cards and session.tab canvases',
+      (tester) async {
+        usePhoneView(tester);
+        debugNativeCanvasWebView = false;
+        addTearDown(() => debugNativeCanvasWebView = null);
 
-      final contribs = DshGoContributions.fromJson({
-        'v': 1,
-        'bridge': '0.5.0',
-        'rev': 'p1-2',
-        'limits': {},
-        'plugins': [
-          _pluginJson(
-            'dsh-only-diff',
-            title: 'DshDiff',
-            capabilities: ['before-send'],
-            extra: {
-              'diff.actions': [
-                {'id': 'da-dsh', 'label': 'DshDiffAct', 'ready': true},
-              ],
-              'overview.cards': [
-                {'id': 'oc-dsh', 'title': 'DshOverviewCard', 'live': false, 'ready': true},
-              ],
-            },
-          ),
-          _pluginJson(
-            'ext-only-diff',
-            title: 'ExtDiff',
-            capabilities: ['canvas', 'before-send'],
-            extra: {
-              'diff.actions': [
-                {'id': 'da-ext', 'label': 'ExtDiffAct', 'ready': true, 'backends': ['external']},
-              ],
-              'overview.cards': [
-                {'id': 'oc-ext', 'title': 'ExtOverviewCard', 'live': false, 'ready': true, 'backends': ['external']},
-              ],
-              'panels': [
-                {'id': 'fb-tab', 'title': 'ExtTabFb', 'placement': ['plugin'], 'live': false, 'backends': ['external']},
-              ],
-              'canvases': [
-                {
-                  'id': 'cv-tab',
-                  'title': 'ExtTabCanvas',
-                  'entry': 'index.html',
-                  'placement': ['session.tab'],
-                  'fallbackPanel': 'fb-tab',
-                  'live': false,
-                  'ready': true,
-                  'backends': ['external'],
-                },
-              ],
-            },
-          ),
-        ],
-      })!;
+        final contribs = DshGoContributions.fromJson({
+          'v': 1,
+          'bridge': '0.5.0',
+          'rev': 'p1-2',
+          'limits': {},
+          'plugins': [
+            _pluginJson(
+              'dsh-only-diff',
+              title: 'DshDiff',
+              capabilities: ['before-send'],
+              extra: {
+                'diff.actions': [
+                  {'id': 'da-dsh', 'label': 'DshDiffAct', 'ready': true},
+                ],
+                'overview.cards': [
+                  {'id': 'oc-dsh', 'title': 'DshOverviewCard', 'live': false, 'ready': true},
+                ],
+              },
+            ),
+            _pluginJson(
+              'ext-only-diff',
+              title: 'ExtDiff',
+              capabilities: ['canvas', 'before-send'],
+              extra: {
+                'diff.actions': [
+                  {
+                    'id': 'da-ext',
+                    'label': 'ExtDiffAct',
+                    'ready': true,
+                    'backends': ['external'],
+                  },
+                ],
+                'overview.cards': [
+                  {
+                    'id': 'oc-ext',
+                    'title': 'ExtOverviewCard',
+                    'live': false,
+                    'ready': true,
+                    'backends': ['external'],
+                  },
+                ],
+                'panels': [
+                  {
+                    'id': 'fb-tab',
+                    'title': 'ExtTabFb',
+                    'placement': ['plugin'],
+                    'live': false,
+                    'backends': ['external'],
+                  },
+                ],
+                'canvases': [
+                  {
+                    'id': 'cv-tab',
+                    'title': 'ExtTabCanvas',
+                    'entry': 'index.html',
+                    'placement': ['session.tab'],
+                    'fallbackPanel': 'fb-tab',
+                    'live': false,
+                    'ready': true,
+                    'backends': ['external'],
+                  },
+                ],
+              },
+            ),
+          ],
+        })!;
 
-      final bridge = _AgentParityBridge(contribs)
-        ..views['ext-only-diff/oc-ext'] = const DshGoView(
-          pkg: 'ext-only-diff',
-          id: 'oc-ext',
-          view: {'type': 'text', 'text': 'ExtOverviewBody'},
-        )
-        ..views['ext-only-diff/fb-tab'] = const DshGoView(
-          pkg: 'ext-only-diff',
-          id: 'fb-tab',
-          view: {'type': 'text', 'text': 'ExtCanvasTabFallback'},
+        final bridge = _AgentParityBridge(contribs)
+          ..views['ext-only-diff/oc-ext'] = const DshGoView(
+            pkg: 'ext-only-diff',
+            id: 'oc-ext',
+            view: {'type': 'text', 'text': 'ExtOverviewBody'},
+          )
+          ..views['ext-only-diff/fb-tab'] = const DshGoView(
+            pkg: 'ext-only-diff',
+            id: 'fb-tab',
+            view: {'type': 'text', 'text': 'ExtCanvasTabFallback'},
+          );
+
+        // P1-3 client beforeSend backend filter: even with consent on both, claude only runs ext-only-diff.
+        final container = ProviderContainer(
+          overrides: [
+            ...nativeOverrides(bridge),
+            nativeBeforeSendAllowedProvider('dsh-only-diff').overrideWithValue(true),
+            nativeBeforeSendAllowedProvider('ext-only-diff').overrideWithValue(true),
+          ],
         );
+        addTearDown(container.dispose);
+        final rawSub = container.listen(nativeRawContributionsProvider, (_, _) {});
+        addTearDown(rawSub.close);
+        await tester.pumpWidget(UncontrolledProviderScope(container: container, child: const SizedBox.shrink()));
+        await pumpFrames(tester, 4);
+        expect(container.read(nativeAuthorizedBeforeSendPluginsForBackendProvider('claude')), ['ext-only-diff']);
+        expect(container.read(nativeAuthorizedBeforeSendPluginsForBackendProvider('dsh')), ['dsh-only-diff']);
 
-      // P1-3 client beforeSend backend filter: even with consent on both, claude only runs ext-only-diff.
-      final container = ProviderContainer(
-        overrides: [
-          ...nativeOverrides(bridge),
-          nativeBeforeSendAllowedProvider('dsh-only-diff').overrideWithValue(true),
-          nativeBeforeSendAllowedProvider('ext-only-diff').overrideWithValue(true),
-        ],
-      );
-      addTearDown(container.dispose);
-      final rawSub = container.listen(nativeRawContributionsProvider, (_, _) {});
-      addTearDown(rawSub.close);
-      await tester.pumpWidget(UncontrolledProviderScope(container: container, child: const SizedBox.shrink()));
-      await pumpFrames(tester, 4);
-      expect(container.read(nativeAuthorizedBeforeSendPluginsForBackendProvider('claude')), ['ext-only-diff']);
-      expect(container.read(nativeAuthorizedBeforeSendPluginsForBackendProvider('dsh')), ['dsh-only-diff']);
+        // ChangeCard inside AgentChatList passes ext sessionId + backend to ChangeDiffPage (no DSH leak).
+        const diffText = '@@ -1,1 +1,1 @@\n-old\n+new';
+        final transcript = AgentTranscript()
+          ..apply([
+            {'type': 'user.message', 'seq': 1, 'id': 'u1', 'text': 'edit'},
+            {
+              'type': 'tool.call',
+              'seq': 2,
+              'callId': 'tc1',
+              'name': 'Edit',
+              'input': {'file_path': 'lib/demo.dart', 'old_string': 'old', 'new_string': 'new'},
+            },
+            {'type': 'tool.result', 'seq': 3, 'callId': 'tc1', 'output': diffText},
+          ]);
+        _ScriptedAgentChat makeChat() =>
+            _ScriptedAgentChat(_agentView('claude', sessionId: 's9', transcript: transcript));
+        final initialView = _agentView('claude', sessionId: 's9', transcript: transcript);
 
-      // ChangeCard inside AgentChatList passes ext sessionId + backend to ChangeDiffPage (no DSH leak).
-      const diffText = '@@ -1,1 +1,1 @@\n-old\n+new';
-      final transcript = AgentTranscript()
-        ..apply([
-          {'type': 'user.message', 'seq': 1, 'id': 'u1', 'text': 'edit'},
-          {
-            'type': 'tool.call',
-            'seq': 2,
-            'callId': 'tc1',
-            'name': 'Edit',
-            'input': {'file_path': 'lib/demo.dart', 'old_string': 'old', 'new_string': 'new'},
-          },
-          {
-            'type': 'tool.result',
-            'seq': 3,
-            'callId': 'tc1',
-            'output': diffText,
-          },
-        ]);
-      _ScriptedAgentChat makeChat() => _ScriptedAgentChat(_agentView('claude', sessionId: 's9', transcript: transcript));
-      final initialView = _agentView('claude', sessionId: 's9', transcript: transcript);
-
-      await tester.pumpWidget(
-        testApp(
-          overrides: [
-            ..._agentOverrides(chat: makeChat(), backendId: 'claude', bridge: bridge),
-            currentSessionProvider.overrideWith(() => _FixedCurrentSession('dsh-unrelated')),
-          ],
-          Scaffold(
-            body: AgentChatList(
-              items: initialView.items,
-              turns: initialView.turns,
-              running: false,
-              transcript: transcript,
-              sessionId: 'ext:claude:s9',
-              backend: 'claude',
+        await tester.pumpWidget(
+          testApp(
+            overrides: [
+              ..._agentOverrides(chat: makeChat(), backendId: 'claude', bridge: bridge),
+              currentSessionProvider.overrideWith(() => _FixedCurrentSession('dsh-unrelated')),
+            ],
+            Scaffold(
+              body: AgentChatList(
+                items: initialView.items,
+                turns: initialView.turns,
+                running: false,
+                transcript: transcript,
+                sessionId: 'ext:claude:s9',
+                backend: 'claude',
+              ),
             ),
           ),
-        ),
-      );
-      await pumpFrames(tester, 6);
+        );
+        await pumpFrames(tester, 6);
 
-      // Open diff from ChangeCard with FileChange.
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pumpWidget(
-        testApp(
-          overrides: [
-            ..._agentOverrides(chat: makeChat(), backendId: 'claude', bridge: bridge),
-            currentSessionProvider.overrideWith(() => _FixedCurrentSession('dsh-unrelated')),
-          ],
-          Scaffold(
-            body: ChangeCard(
-              files: const [
-                FileChange(
-                  path: 'lib/demo.dart',
-                  added: 1,
-                  removed: 1,
-                  edits: 1,
-                  created: false,
-                  lines: [],
-                ),
-              ],
-              sessionId: 'ext:claude:s9',
-              backend: 'claude',
+        // Open diff from ChangeCard with FileChange.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpWidget(
+          testApp(
+            overrides: [
+              ..._agentOverrides(chat: makeChat(), backendId: 'claude', bridge: bridge),
+              currentSessionProvider.overrideWith(() => _FixedCurrentSession('dsh-unrelated')),
+            ],
+            Scaffold(
+              body: ChangeCard(
+                files: const [
+                  FileChange(path: 'lib/demo.dart', added: 1, removed: 1, edits: 1, created: false, lines: []),
+                ],
+                sessionId: 'ext:claude:s9',
+                backend: 'claude',
+              ),
             ),
           ),
-        ),
-      );
-      await pumpFrames(tester, 4);
-      await tester.tap(find.textContaining('demo.dart'));
-      await pumpFrames(tester, 6);
+        );
+        await pumpFrames(tester, 4);
+        await tester.tap(find.textContaining('demo.dart'));
+        await pumpFrames(tester, 6);
 
-      final diffPage = tester.widget<ChangeDiffPage>(find.byType(ChangeDiffPage));
-      expect(diffPage.sessionId, 'ext:claude:s9');
-      expect(diffPage.backend, 'claude');
-      await tester.tap(find.byKey(const ValueKey('diff-plugin-actions')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('context-action|diff.actions|ext-only-diff|da-ext')), findsOneWidget);
-      expect(find.text('ExtDiffAct'), findsOneWidget);
-      expect(find.text('DshDiffAct'), findsNothing);
+        final diffPage = tester.widget<ChangeDiffPage>(find.byType(ChangeDiffPage));
+        expect(diffPage.sessionId, 'ext:claude:s9');
+        expect(diffPage.backend, 'claude');
+        await tester.tap(find.byKey(const ValueKey('diff-plugin-actions')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('context-action|diff.actions|ext-only-diff|da-ext')), findsOneWidget);
+        expect(find.text('ExtDiffAct'), findsOneWidget);
+        expect(find.text('DshDiffAct'), findsNothing);
 
-      // AgentConversationPanel mounts overview.cards + session.tab canvases for external backend.
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pumpWidget(
-        testApp(
-          overrides: _agentOverrides(chat: makeChat(), backendId: 'claude', bridge: bridge),
-          const Scaffold(body: AgentConversationPanel()),
-        ),
-      );
-      await pumpFrames(tester, 8);
-      expect(find.text('ExtOverviewBody'), findsOneWidget);
-      expect(find.text('DshOverviewCard'), findsNothing);
+        // AgentConversationPanel mounts overview.cards + session.tab canvases for external backend.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpWidget(
+          testApp(
+            overrides: _agentOverrides(chat: makeChat(), backendId: 'claude', bridge: bridge),
+            const Scaffold(body: AgentConversationPanel()),
+          ),
+        );
+        await pumpFrames(tester, 8);
+        expect(find.text('ExtOverviewBody'), findsOneWidget);
+        expect(find.text('DshOverviewCard'), findsNothing);
 
-      final pluginsChip = find.byKey(const ValueKey('agent-pane-plugins'));
-      expect(pluginsChip, findsOneWidget);
-      await tester.tap(pluginsChip);
-      await pumpFrames(tester, 8);
-      expect(find.byKey(const ValueKey('agent-session-canvas|ext-only-diff|cv-tab')), findsOneWidget);
-      expect(find.text('ExtCanvasTabFallback'), findsOneWidget);
-    });
+        final pluginsChip = find.byKey(const ValueKey('agent-pane-plugins'));
+        expect(pluginsChip, findsOneWidget);
+        await tester.tap(pluginsChip);
+        await pumpFrames(tester, 8);
+        expect(find.byKey(const ValueKey('agent-session-canvas|ext-only-diff|cv-tab')), findsOneWidget);
+        expect(find.text('ExtCanvasTabFallback'), findsOneWidget);
+      },
+    );
   });
 }

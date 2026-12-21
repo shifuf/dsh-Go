@@ -26,14 +26,14 @@ window.DSH_GO_CONFIG = {
     qrNote: "扫码打开下载页",
     url: "https://go.chimneys.ai/download", // 下载入口：下载页，在微信、QQ 里会提示换浏览器
     urlLabel: "打开下载页",
-    altUrl: "https://github.com/ccch1mneyyy/dsh-go/releases/latest", // 第二个入口：GitHub Releases 最新版本，空值隐藏
+    altUrl: "https://github.com/shifuf/dsh-Go/releases/latest", // 第二个入口：GitHub Releases 最新版本，空值隐藏
     altLabel: "从 GitHub 下载"
   },
   // 代码框和 Star 气泡都链接到这里；气泡上的 Star 数由本站的 /api/github/stars
-  // 提供（services/share-worker/src/github.ts，固定查 ccch1mneyyy/dsh-go）。
+  // 提供（services/share-worker/src/github.ts，固定查 shifuf/dsh-Go）。
   repository: {
-    label: "github / ccch1mneyyy / dsh-Go", // 整行文字均可修改
-    url: "https://github.com/ccch1mneyyy/dsh-Go"
+    label: "github / shifuf / dsh-Go", // 整行文字均可修改
+    url: "https://github.com/shifuf/dsh-Go"
   },
   // 三行从右向左滚动。每项可指定 row: 1、2 或 3；省略则轮流分配。
   // name 只用于无平台链接的姓名。平台对象的 label 是对应平台显示名。

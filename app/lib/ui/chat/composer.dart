@@ -26,6 +26,7 @@ import '../pets/pet_perch.dart';
 import '../settings/voice_settings_page.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'chat_chrome.dart' show ChatScaffold;
 import 'fullscreen_draft.dart';
 import 'voice/voice_controller.dart';
 import 'voice/voice_widgets.dart';
@@ -51,7 +52,6 @@ class Composer extends StatefulWidget {
     this.keepFooterOpen = false,
     this.fullscreen = false,
     this.onFullscreenChanged,
-    this.keyboardInset = 0,
     required this.controller,
     required this.connected,
     required this.running,
@@ -78,6 +78,7 @@ class Composer extends StatefulWidget {
     this.onDesktopPaste,
     this.hasDesktopClipboardAttachment,
     this.maxLines = 6,
+    this.keyboardInset,
     this.hardwareEnterSends = false,
     this.sendWhenEmpty = false,
     this.emptySendLabel,
@@ -168,6 +169,9 @@ class Composer extends StatefulWidget {
   /// Visible editor lines. Multiline text remains scrollable when limited.
   final int maxLines;
 
+  /// Keyboard height override in logical pixels for a custom host.
+  final double? keyboardInset;
+
   /// Opt-in physical Enter-to-send; never changes the software IME action.
   final bool hardwareEnterSends;
 
@@ -188,18 +192,14 @@ class Composer extends StatefulWidget {
   final Widget? footer;
   final bool keepFooterOpen;
 
-  /// The keyboard's height, from a page that still knows it: how [footer] tells the
-  /// keyboard going down from the field losing focus.
-  final double keyboardInset;
-
-  /// Editor lines for a page whose [pageContext] still carries the keyboard
-  /// inset: six, or as many as fit in two fifths of the height above the
+  /// Six lines, or as many as fit in two fifths of the height above the
   /// keyboard at the current text size, never under two (two keep newlines
   /// and the field's own scrolling). A phone on its side with the keyboard
   /// up, or very large text, would otherwise push the chat to nothing; an
   /// upright phone under a tall keyboard keeps six up to about 1.2× text.
-  static int linesFor(BuildContext pageContext) {
-    final available = MediaQuery.sizeOf(pageContext).height - MediaQuery.viewInsetsOf(pageContext).bottom;
+  static int linesFor(BuildContext pageContext, {double? keyboardInset}) {
+    final inset = keyboardInset ?? ChatScaffold.keyboardInsetOf(pageContext);
+    final available = MediaQuery.sizeOf(pageContext).height - inset;
     final line = MediaQuery.textScalerOf(pageContext).scale(_fontSize) * _lineHeight;
     if (line <= 0 || available <= 0) return 2;
     return (available * 0.4 / line).floor().clamp(2, 6);
@@ -226,15 +226,33 @@ const double _rowsMinHeight = 150;
 const double _fontSize = 15.0;
 
 class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin {
+  double get _keyboardInset => widget.keyboardInset ?? ChatScaffold.keyboardInsetOf(context);
+  int get _maxLines =>
+      widget.maxLines == 6 ? Composer.linesFor(context, keyboardInset: _keyboardInset) : widget.maxLines;
+
   Duration? _lastEscape;
   bool _pasting = false;
   // Keep the editor and its input connection when the footer changes the layout.
   final _fieldKey = GlobalKey();
   late final _draftEmpty = ValueNotifier(widget.controller.text.trim().isEmpty);
+  String _lastDraftText = '';
+  bool _fieldOpenScheduled = false;
+  double? _lastFieldHeight;
 
   void _draftChanged() {
-    _draftEmpty.value = widget.controller.text.trimLeft().isEmpty;
-    if (!_typing) _syncOpen(fromDraft: true);
+    final text = widget.controller.text;
+    if (text == _lastDraftText && _draftEmpty.value == text.trimLeft().isEmpty) return;
+    final previous = _lastDraftText;
+    _lastDraftText = text;
+    _draftEmpty.value = text.trimLeft().isEmpty;
+    if (_typing) return;
+
+    // Normal typing already causes the editable to lay out. Only an empty
+    // transition, a newline, or deletion from an open draft can change the
+    // composer mode and needs the exact post-frame check.
+    final newlineChanged = previous.contains('\n') != text.contains('\n');
+    final deletedFromOpen = _openController.value > 0.5 && text.length < previous.length && !text.contains('\n');
+    if (text.isEmpty || newlineChanged || deletedFromOpen) _syncOpen(fromDraft: true);
   }
 
   // One value for everything that moves when the composer opens: the corners, the text's
@@ -251,6 +269,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
   /// The keyboard went down with the field still focused.
   bool _keyboardDown = false;
   double _keyboardPeak = 0;
+  double _lastKeyboardInset = 0;
 
   /// Width the field would have on one row, between the leading and trailing keys.
   /// Updated by [_RenderComposerRows.performLayout].
@@ -262,6 +281,27 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
   /// Set when a draft or width update arrives mid-frame while a post-frame check
   /// is already queued, so we re-measure once the new text has actually rendered.
   bool _recheckAfterMeasure = false;
+
+  void _onFieldHeightChanged(double height) {
+    if (_lastFieldHeight != null && (_lastFieldHeight! - height).abs() <= 0.1) return;
+    _lastFieldHeight = height;
+    if (!mounted ||
+        widget.fullscreen ||
+        _typing ||
+        _openController.value > 0.01 ||
+        MediaQuery.sizeOf(context).height - _keyboardInset < _rowsMinHeight) {
+      return;
+    }
+    final line = MediaQuery.textScalerOf(context).scale(_fontSize) * _lineHeight;
+    final textPad = math.max(4.0, (_keySize - line) / 2);
+    if (height <= line + 2 * textPad + line * 0.5 || _fieldOpenScheduled) return;
+    _fieldOpenScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _fieldOpenScheduled = false;
+      if (!mounted || widget.fullscreen || _openController.value > 0.01 || widget.controller.text.isEmpty) return;
+      _applyOpen(true);
+    });
+  }
 
   /// Being typed in, which opens a composer with a [Composer.footer] to show.
   bool get _typing => widget.footer != null && (widget.focusNode?.hasFocus ?? false) && !_keyboardDown;
@@ -320,8 +360,9 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
   void _onRestWidthChanged(double width) {
     final prev = _restWidth;
     _restWidth = width;
+    // The field-height callback handles a closed composer becoming multiline.
+    // Width changes during the open animation must not enqueue another dry layout.
     if (prev != null && (width - prev).abs() <= 0.5) return;
-    if (!_typing && widget.controller.text.isNotEmpty) _scheduleMeasure();
   }
 
   void _syncOpen({bool canMeasure = false, bool fromDraft = false}) {
@@ -329,12 +370,16 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
     // A page or sheet over it (the model sheet) takes the focus and the keyboard for a
     // moment: they come back with it, and the composer waits as it is.
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    if (MediaQuery.sizeOf(context).height - _keyboardInset < _rowsMinHeight) {
+      _applyOpen(false);
+      return;
+    }
     if (widget.keepFooterOpen || _typing) {
       _applyOpen(true);
       return;
     }
     final text = widget.controller.text;
-    if (text.isEmpty || MediaQuery.sizeOf(context).height - widget.keyboardInset < _rowsMinHeight) {
+    if (text.isEmpty) {
       _applyOpen(false);
       return;
     }
@@ -354,8 +399,10 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
     _syncOpen();
   }
 
-  void _keyboardMoved(double before) {
-    final inset = widget.keyboardInset;
+  void _keyboardMoved() {
+    final before = _lastKeyboardInset;
+    final inset = _keyboardInset;
+    _lastKeyboardInset = inset;
     if (inset == before || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
     if (inset > before) {
       _keyboardDown = false;
@@ -371,6 +418,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _keyboardMoved();
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncOpen(canMeasure: true));
   }
 
@@ -404,8 +452,8 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
     if (isDesktop && onDesktopPaste != null && !dictating && isDesktopPasteKeyEvent(event)) {
       if (!_pasting) {
         _pasting = true;
-        final editable =
-            (FocusManager.instance.primaryFocus ?? widget.focusNode)?.context?.findAncestorStateOfType<EditableTextState>();
+        final editable = (FocusManager.instance.primaryFocus ?? widget.focusNode)?.context
+            ?.findAncestorStateOfType<EditableTextState>();
         unawaited(
           performDesktopPaste(
             editable: editable,
@@ -467,6 +515,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_draftChanged);
       widget.controller.addListener(_draftChanged);
+      _lastDraftText = '';
       _draftChanged();
     }
     if (oldWidget.sessionReady != widget.sessionReady ||
@@ -483,7 +532,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
       oldWidget.focusNode?.removeListener(_focusChanged);
       widget.focusNode?.addListener(_focusChanged);
     }
-    if (oldWidget.keyboardInset != widget.keyboardInset) _keyboardMoved(oldWidget.keyboardInset);
+    if (oldWidget.keyboardInset != widget.keyboardInset) _keyboardMoved();
     if (oldWidget.fullscreen != widget.fullscreen) {
       // Resizing a long draft changes the visible lines without a selection event.
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -677,7 +726,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                     readOnly: dictating || phase == VoicePhase.starting,
                     expands: fullscreen,
                     minLines: fullscreen ? null : 1,
-                    maxLines: fullscreen ? null : widget.maxLines,
+                    maxLines: fullscreen ? null : _maxLines,
                     textAlignVertical: fullscreen ? TextAlignVertical.top : null,
                     keyboardType: TextInputType.multiline,
                     textInputAction: TextInputAction.newline,
@@ -772,6 +821,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
             final row = _ComposerRows(
               open: _open,
               onRestWidthChanged: _onRestWidthChanged,
+              onFieldHeightChanged: _onFieldHeightChanged,
               // A new line grows the glass here: opening is its own motion, with no
               // second one chasing it.
               text: SmoothSize(
@@ -941,6 +991,7 @@ class _ComposerRows extends MultiChildRenderObjectWidget {
   _ComposerRows({
     required this.open,
     this.onRestWidthChanged,
+    this.onFieldHeightChanged,
     required Widget text,
     required Widget leading,
     required Widget footer,
@@ -949,15 +1000,18 @@ class _ComposerRows extends MultiChildRenderObjectWidget {
 
   final Animation<double> open;
   final ValueChanged<double>? onRestWidthChanged;
+  final ValueChanged<double>? onFieldHeightChanged;
 
   @override
-  RenderObject createRenderObject(BuildContext context) => _RenderComposerRows(open, onRestWidthChanged);
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderComposerRows(open, onRestWidthChanged, onFieldHeightChanged);
 
   @override
   void updateRenderObject(BuildContext context, _RenderComposerRows renderObject) {
     renderObject
       ..open = open
-      ..onRestWidthChanged = onRestWidthChanged;
+      ..onRestWidthChanged = onRestWidthChanged
+      ..onFieldHeightChanged = onFieldHeightChanged;
   }
 }
 
@@ -967,9 +1021,10 @@ class _RenderComposerRows extends RenderBox
     with
         ContainerRenderObjectMixin<RenderBox, _ComposerRowsParentData>,
         RenderBoxContainerDefaultsMixin<RenderBox, _ComposerRowsParentData> {
-  _RenderComposerRows(this._open, this.onRestWidthChanged);
+  _RenderComposerRows(this._open, this.onRestWidthChanged, this.onFieldHeightChanged);
 
   ValueChanged<double>? onRestWidthChanged;
+  ValueChanged<double>? onFieldHeightChanged;
 
   /// Beside the text, on one row.
   static const _gap = 8.0;
@@ -1044,6 +1099,7 @@ class _RenderComposerRows extends RenderBox
   void performLayout() {
     size = _measure(constraints, ChildLayoutHelper.layoutChild);
     final [text, leading, footer, trailing] = getChildrenAsList();
+    onFieldHeightChanged?.call(text.size.height);
     onRestWidthChanged?.call(_restWidth(size.width, leading.size.width, trailing.size.width));
     final t = _open.value;
     void place(RenderBox child, double x, double y) =>

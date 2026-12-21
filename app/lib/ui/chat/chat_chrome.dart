@@ -44,6 +44,33 @@ class ChatViewport extends InheritedWidget {
       oldWidget.narrow != narrow || oldWidget.composerOpens != composerOpens;
 }
 
+/// Scaffold consumes the IME inset when it resizes the body. Keep its logical
+/// height available to the editor without rebuilding both chat pages per tick.
+class ChatScaffold extends StatelessWidget {
+  const ChatScaffold({super.key, required this.body});
+
+  final Widget body;
+
+  static double keyboardInsetOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_ChatKeyboard>()?.bottom ?? MediaQuery.viewInsetsOf(context).bottom;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: Colors.transparent,
+    resizeToAvoidBottomInset: true,
+    body: _ChatKeyboard(bottom: MediaQuery.viewInsetsOf(context).bottom, child: body),
+  );
+}
+
+class _ChatKeyboard extends InheritedWidget {
+  const _ChatKeyboard({required this.bottom, required super.child});
+
+  final double bottom;
+
+  @override
+  bool updateShouldNotify(_ChatKeyboard oldWidget) => oldWidget.bottom != bottom;
+}
+
 /// 聊天页的整页框架:消息列表铺满整页,玻璃顶栏、斜杠面板和浮动输入条叠在上面;
 /// 输入条后面的底色遮罩和渐进模糊让滚到它下面的内容淡掉。DSH 自己的对话和外部
 /// agent 的对话都用它,所以两边的玻璃、留白和动效是同一套。
@@ -96,7 +123,7 @@ class ChatChrome extends StatelessWidget {
   /// header and the dock step aside until the keyboard goes, so the latest
   /// messages stay in sight above the composer.
   static bool typingOf(BuildContext context) =>
-      MediaQuery.viewInsetsOf(context).bottom > 0 && MediaQuery.sizeOf(context).height < WindowClass.compactHeight;
+      MediaQuery.sizeOf(context).height < WindowClass.compactHeight && MediaQuery.viewInsetsOf(context).bottom > 0;
 
   /// Where the list's content starts: below the header, or only below the
   /// status bar while the header is aside ([typing]). On desktop [ChatLayout]
@@ -113,7 +140,10 @@ class ChatChrome extends StatelessWidget {
     return CustomMultiChildLayout(
       delegate: ChatLayout(edges.veilHeight, desktop: isDesktop && !aside),
       children: [
-        LayoutId(id: _Slot.body, child: RepaintBoundary(child: body)),
+        LayoutId(
+          id: _Slot.body,
+          child: RepaintBoundary(child: body),
+        ),
         LayoutId(id: _Slot.pluginOverlay, child: pluginOverlay),
         // Progressive blur aligned 1:1 with the bottom veil's dynamic feather
         // band (+6dp tucked behind the solid composer veil), positioned

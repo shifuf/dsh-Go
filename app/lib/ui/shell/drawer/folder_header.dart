@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 
 import '../../../l10n/l10n.dart';
 import '../../../state/drawer_view_state.dart';
-import '../../common/expand_reveal.dart';
 import '../../common/pressable.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
@@ -111,30 +110,26 @@ class DrawerFolderHeader extends StatelessWidget {
   }
 }
 
-/// A folder's members under its header, opening and closing with
-/// [ExpandReveal]. An empty folder says so on the members' line.
+/// A folder member row. The drawer keeps one of these as an outer list item per
+/// member, so the list can virtualize a large folder instead of measuring all
+/// members as one child.
 class DrawerFolderBody extends StatelessWidget {
-  const DrawerFolderBody({super.key, required this.open, required this.childrenBuilder});
+  const DrawerFolderBody({super.key, required this.open, this.childBuilder, this.empty = false});
 
   final bool open;
-  final List<Widget> Function() childrenBuilder;
+  final WidgetBuilder? childBuilder;
+  final bool empty;
 
   @override
   Widget build(BuildContext context) {
-    return ExpandReveal(
-      open: open,
-      // ExpandReveal removes this subtree once closed. Defer constructing the
-      // member tiles too, including folders that start collapsed.
-      child: Builder(
-        builder: (_) {
-          final children = childrenBuilder();
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: children.isEmpty ? const [_EmptyFolderLine()] : children,
-          );
-        },
-      ),
+    // The outer drawer list supplies one item per member. A variable-height
+    // reveal makes a sliver measure every member while it estimates the
+    // folder's extent, which defeats that virtualization. The header already
+    // animates its chevron, so keep member rows at a fixed extent and let the
+    // list add or remove them when the folder opens.
+    return SizedBox(
+      height: open ? (empty ? 36 : SessionTile.height) : 0,
+      child: open ? (empty ? const _EmptyFolderLine() : Builder(builder: childBuilder!)) : null,
     );
   }
 }

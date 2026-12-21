@@ -33,7 +33,11 @@ void main() {
   const turn = (instanceId: 'instance-a', turnToken: 7);
 
   Future<void> cancelWith(_Socket socket, Map<String, Object?> receipt) {
-    socket.receipt = {'cancelId': 'c1', 'target': {'instanceId': 'instance-a', 'turnToken': 7}, ...receipt};
+    socket.receipt = {
+      'cancelId': 'c1',
+      'target': {'instanceId': 'instance-a', 'turnToken': 7},
+      ...receipt,
+    };
     final channel = AgentChannel(() async => socket);
     addTearDown(channel.dispose);
     return channel.cancel('codex/s1', turn: turn);
@@ -66,5 +70,32 @@ void main() {
       cancelWith(_Socket(), {'outcome': 'failed', 'stillQueued': <String>[]}),
       throwsA(isA<DshRemoteException>().having((e) => e.code, 'code', 'agent-backends/cancel-failed')),
     );
+  });
+
+  test('ACP queue pause and resume use persisted gate receipts', () async {
+    final socket = _Socket();
+    final channel = AgentChannel(() async => socket);
+    addTearDown(channel.dispose);
+
+    socket.receipt = {
+      'state': 'paused',
+      'persisted': true,
+      'queued': ['m1'],
+    };
+    final paused = await channel.pauseQueue('acp/s1');
+    expect(paused.paused, isTrue);
+    expect(paused.persisted, isTrue);
+    expect(paused.queued, ['m1']);
+    expect(socket.sent.last['op'], 'queue-pause');
+
+    socket.receipt = {
+      'state': 'resumed',
+      'persisted': true,
+      'queued': ['m1'],
+    };
+    final resumed = await channel.resumeQueue('acp/s1');
+    expect(resumed.resumed, isTrue);
+    expect(resumed.queued, ['m1']);
+    expect(socket.sent.last['op'], 'queue-resume');
   });
 }

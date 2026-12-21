@@ -32,12 +32,13 @@ import '../phone/phone_monitor.dart';
 import '../../state/chat_pills_state.dart';
 import 'dock/root_pill.dart';
 import '../remote/agents_page.dart' show AgentsPage;
-import '../speech/voice_call_page.dart';
 import '../../state/agents_state.dart' show subagentParentProvider;
 import '../../state/attachments.dart';
 import '../../state/balance_state.dart';
 import '../../state/chat_error_text.dart';
 import '../../state/chat_state.dart';
+import '../../state/unified_conversation_state.dart';
+import 'unified_history.dart';
 import '../../state/phone_state.dart';
 import '../../state/android_features.dart';
 import '../../state/commands_state.dart';
@@ -72,7 +73,6 @@ import '../../state/workspaces_state.dart' show selectedWorkspaceProvider, works
 import '../../usage/usage_stats.dart';
 import '../common/brief_notice.dart';
 import '../common/expandable_toolbar.dart';
-import '../common/fluid_bits.dart';
 import '../common/ui_trace.dart';
 import '../common/smooth_size.dart';
 import '../common/status_dot.dart';
@@ -252,12 +252,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     queryPluginMentions: ({required query, prefix, required scope}) {
       final bridge = ref.read(nativeBridgeProvider);
       if (bridge == null) return Future.value(DshGoMentionResult.empty);
-      return bridge.queryMentions(
-        query: query,
-        prefix: prefix,
-        scope: scope,
-        locale: ref.read(nativeLocaleProvider),
-      );
+      return bridge.queryMentions(query: query, prefix: prefix, scope: scope, locale: ref.read(nativeLocaleProvider));
     },
   );
 
@@ -566,7 +561,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   void _addPluginDrafts(List<DraftAttachment> drafts) {
     if (drafts.isEmpty) return;
     final allowFiles = canStageFiles(ref.read(activeConnectionProvider).value, ref.read(activeHostProvider));
-    final accepted = allowFiles ? drafts : [for (final d in drafts) if (d.isImage) d];
+    final accepted = allowFiles
+        ? drafts
+        : [
+            for (final d in drafts)
+              if (d.isImage) d,
+          ];
     final droppedNonImage = !allowFiles && accepted.length < drafts.length;
     _addDrafts(accepted, problem: droppedNonImage ? appL10n.stateShareImagesOnly : null);
   }
@@ -724,7 +724,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       _draftKey = sessionId;
       _saveDraft();
       if (!ownsCreation() || _draftKey != sessionId) return null;
-      ref.read(currentSessionProvider.notifier).select(sessionId);
+      ref.read(currentSessionProvider.notifier).selectCreated(sessionId);
       if (!ownsCreation() || _draftKey != sessionId || ref.read(currentSessionProvider) != sessionId) return null;
       onCreated?.call(sessionId);
       ref.read(composerQuoteProvider.notifier).move('new', sessionId);
@@ -2173,9 +2173,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final screen = AnnotatedRegion<SystemUiOverlayStyle>(
       value: dshSystemOverlay(Theme.of(context).brightness),
       child: backdrop(
-        Scaffold(
-          backgroundColor: Colors.transparent,
-          resizeToAvoidBottomInset: true,
+        ChatScaffold(
           // The pet stands over the page on the capsules above the
           // composer (they report themselves with PetPerch).
           body: NativeComposerScope(
@@ -2188,7 +2186,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                 edges: _edges,
                 veiled: sessionId != null && !idleBlank,
                 aside: typing,
-                body: sessionId == null || idleBlank
+                body:
+                    (sessionId == null || idleBlank) &&
+                        (ref.watch(unifiedConversationProvider.select((s) => s.active?.messages.isNotEmpty)) ?? false)
+                    ? UnifiedHistory(top: headerHeight, bottom: ChatLayout.overlap)
+                    : sessionId == null || idleBlank
                     ? Padding(
                         padding: EdgeInsets.only(top: headerHeight, bottom: ChatLayout.overlap),
                         child: Align(
@@ -2255,34 +2257,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           makeVideo: readOnly || !mediaVideo
                               ? null
                               : (meta, item) => unawaited(_reuseMedia(sessionId, meta, item, video: true)),
-                          // Keyed by conversation: opening another one fades it in.
-                          child: FluidFadeIn(
-                            key: ValueKey(sessionId),
-                            child: NotificationListener<ScrollMetricsNotification>(
+                          child: NotificationListener<ScrollMetricsNotification>(
+                            onNotification: (n) {
+                              if (n.depth == 0) _edges.reportBottom(n.metrics);
+                              return false;
+                            },
+                            child: NotificationListener<ScrollNotification>(
                               onNotification: (n) {
                                 if (n.depth == 0) _edges.reportBottom(n.metrics);
                                 return false;
                               },
-                              child: NotificationListener<ScrollNotification>(
-                                onNotification: (n) {
-                                  if (n.depth == 0) _edges.reportBottom(n.metrics);
-                                  return false;
-                                },
-                                child: ChatList(
-                                  key: ValueKey(sessionId),
-                                  sessionId: sessionId,
-                                  toTop: _toTop,
-                                  topInset: headerHeight,
-                                  bottomInset: ChatLayout.overlap,
-                                  scrolledUnder: _edges.scrolledUnder,
-                                  onWithdraw: _withdraw,
-                                  onSendNow: _sendNow,
-                                  onEditPrompt: _compose,
-                                  onResend: _resend,
-                                  onQuote: readOnly ? null : (passage) => _quote(sessionId, passage),
-                                  onToast: _composerToast,
-                                  onSwitchModel: readOnly ? null : _switchModel,
-                                ),
+                              child: ChatList(
+                                key: ValueKey(sessionId),
+                                sessionId: sessionId,
+                                toTop: _toTop,
+                                topInset: headerHeight,
+                                bottomInset: ChatLayout.overlap,
+                                scrolledUnder: _edges.scrolledUnder,
+                                onWithdraw: _withdraw,
+                                onSendNow: _sendNow,
+                                onEditPrompt: _compose,
+                                onResend: _resend,
+                                onQuote: readOnly ? null : (passage) => _quote(sessionId, passage),
+                                onToast: _composerToast,
+                                onSwitchModel: readOnly ? null : _switchModel,
                               ),
                             ),
                           ),
@@ -2369,6 +2367,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   },
                 ),
                 composer: [
+                  const ConversationError(),
                   // Banners are capsules too: the pet stands on
                   // the topmost one (an empty slot is 0 high).
                   PetPerch(
@@ -2595,8 +2594,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           sendSound: false,
                           controller: _input,
                           groupId: _composerGroup,
-                          // The page's context: Scaffold drops the keyboard inset below.
-                          maxLines: Composer.linesFor(context),
                           focusNode: _focus,
                           connected: connected,
                           running: chat?.running ?? false,
@@ -2632,8 +2629,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                           onKeyEvent: _composerKey,
                           onContentInserted: connected ? _pasteContent : null,
                           onDesktopPaste: isDesktop && connected ? _pasteDesktop : null,
-                          hasDesktopClipboardAttachment:
-                              isDesktop && connected ? () => ref.read(desktopClipboardProvider).hasAttachment() : null,
+                          hasDesktopClipboardAttachment: isDesktop && connected
+                              ? () => ref.read(desktopClipboardProvider).hasAttachment()
+                              : null,
                           onStop: _stop,
                           hasAttachments: _drafts.isNotEmpty,
                           leading: TextFieldTapRegion(
@@ -2644,7 +2642,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                               contextFraction: contextFraction,
                             ),
                           ),
-                          keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
                           keepFooterOpen: showEngines,
                           footer: viewport.composerOpens && !isChild
                               ? Row(

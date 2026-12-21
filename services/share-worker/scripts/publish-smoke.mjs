@@ -52,7 +52,7 @@ function makeDist(version) {
   writeFileSync(join(dir, 'SHA256SUMS'), sums.join('\n') + '\n');
   writeFileSync(join(dir, 'update.json'), JSON.stringify({
     schema: 1, version: `${version}+10291200`, tag: `v${version}`, title: `DSH Go ${version}`, publishedAt: '2026-10-29T04:00:00Z',
-    notes: '', page: `https://github.com/ccch1mneyyy/dsh-go/releases/tag/v${version}`, assets,
+    notes: '', page: `https://github.com/shifuf/dsh-Go/releases/tag/v${version}`, assets,
     patches: { arm64: [{ from: 'ab'.repeat(32), fromVersion: '0.9.0+10200000', ...patch }] },
   }, null, 2));
   return dir;
@@ -287,7 +287,7 @@ async function realRun(mode, provider) {
     check(readdirSync(join(served, 'cn', VERSION)).sort().join(' ') === files, `${mode}: China has every file in SHA256SUMS`);
     check(readdirSync(join(served, 'dl', 'download', VERSION)).sort().join(' ') === `${files} update.json`, `${mode}: dl has every file in SHA256SUMS, and update.json`);
     const dl = JSON.parse(readFileSync(join(served, 'dl', 'update.json'), 'utf8'));
-    check(dl.version === `${VERSION}+10291200` && dl.assets.arm64.url === `${dlBase}download/${VERSION}/${apk}` && dl.page === `https://github.com/ccch1mneyyy/dsh-go/releases/tag/${tag}`
+    check(dl.version === `${VERSION}+10291200` && dl.assets.arm64.url === `${dlBase}download/${VERSION}/${apk}` && dl.page === `https://github.com/shifuf/dsh-Go/releases/tag/${tag}`
       && dl.notesByLocale.zh && !('routes' in dl) && dl.patches.arm64[0].name === patchName(VERSION) && !('url' in dl.patches.arm64[0]), `${mode}: dl's update.json: absolute APK URLs on dl, the patches as release_assets.py wrote them`);
     check(readFileSync(join(served, 'dl', 'download', VERSION, 'update.json'), 'utf8') === readFileSync(join(served, 'dl', 'update.json'), 'utf8'), `${mode}: dl keeps the version's copy`);
     const gh = JSON.parse(readFileSync(join(served, 'gh', tag, 'update.json'), 'utf8'));

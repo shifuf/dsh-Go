@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ccch1mneyyy/dsh-go/releases/latest"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8%2B-4B67B4?style=flat-square&logo=android&logoColor=white&labelColor=2B3245"></a>
+  <a href="https://github.com/shifuf/dsh-Go/releases/latest"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8%2B-4B67B4?style=flat-square&logo=android&logoColor=white&labelColor=2B3245"></a>
   <a href="app/ios/README.md"><img alt="iOS 15+" src="https://img.shields.io/badge/iOS-15%2B-4B67B4?style=flat-square&logo=apple&logoColor=white&labelColor=2B3245"></a>
   <a href="app/ohos/README.md"><img alt="HarmonyOS 7+" src="https://img.shields.io/badge/HarmonyOS-7%2B-4B67B4?style=flat-square&labelColor=2B3245"></a>
   <a href="LICENSE"><img alt="License AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-4B67B4?style=flat-square&labelColor=2B3245"></a>
@@ -53,11 +53,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ccch1mneyyy/dsh-go/releases/latest"><img alt="Download from GitHub Releases" src="https://img.shields.io/badge/GitHub%20Releases-Download-4B67B4?style=for-the-badge&logo=github&logoColor=white&labelColor=2B3245"></a>&emsp;<a href="https://go.chimneys.ai/download"><img alt="Download from go.chimneys.ai" src="https://img.shields.io/badge/go.chimneys.ai-Download%20page-4B67B4?style=for-the-badge&labelColor=2B3245"></a>
+  <a href="https://github.com/shifuf/dsh-Go/releases/latest"><img alt="Download from GitHub Releases" src="https://img.shields.io/badge/GitHub%20Releases-Download-4B67B4?style=for-the-badge&logo=github&logoColor=white&labelColor=2B3245"></a>&emsp;<a href="https://go.chimneys.ai/download"><img alt="Download from go.chimneys.ai" src="https://img.shields.io/badge/go.chimneys.ai-Download%20page-4B67B4?style=for-the-badge&labelColor=2B3245"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/ccch1mneyyy/dsh-go/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/ccch1mneyyy/dsh-go?style=flat-square&logo=github&label=Star&color=4B67B4&labelColor=2B3245"></a>
+  <a href="https://github.com/shifuf/dsh-Go/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/shifuf/dsh-Go?style=flat-square&logo=github&label=Star&color=4B67B4&labelColor=2B3245"></a>
 </p>
 
 <p align="center">
@@ -188,9 +188,9 @@ See the [user guide](docs/guide/README.md) ([HarmonyOS guide](docs/guide/harmony
 
 ## Install
 
-- **Android** (8.0 / API 26+): download the `arm64` APK from [GitHub Releases](https://github.com/ccch1mneyyy/dsh-go/releases/latest) or the [download page](https://go.chimneys.ai/download). Supports in-app updates (distributed via APK sideloading, not Google Play).
-- **iOS** (15.0+): download `*-ios-unsigned.ipa` from [GitHub Releases](https://github.com/ccch1mneyyy/dsh-go/releases/latest) and sign it with your own team/certificate, or build on a Mac via [app/ios/README.md](app/ios/README.md).
-- **HarmonyOS** (7.0 / API 26+): download `*-ohos-unsigned.hap` from [GitHub Releases](https://github.com/ccch1mneyyy/dsh-go/releases/latest) and sideload with a signing profile; see the [first-device guide](docs/design/harmonyos/first-device.md) and [app/ohos/README.md](app/ohos/README.md).
+- **Android** (8.0 / API 26+): download the `arm64` APK from [GitHub Releases](https://github.com/shifuf/dsh-Go/releases/latest) or the [download page](https://go.chimneys.ai/download). Supports in-app updates (distributed via APK sideloading, not Google Play).
+- **iOS** (15.0+): download `*-ios-unsigned.ipa` from [GitHub Releases](https://github.com/shifuf/dsh-Go/releases/latest) and sign it with your own team/certificate, or build on a Mac via [app/ios/README.md](app/ios/README.md).
+- **HarmonyOS** (7.0 / API 26+): download `*-ohos-unsigned.hap` from [GitHub Releases](https://github.com/shifuf/dsh-Go/releases/latest) and sideload with a signing profile; see the [first-device guide](docs/design/harmonyos/first-device.md) and [app/ohos/README.md](app/ohos/README.md).
 
 On first launch, choose **This phone**, **Remote host**, or **Tavern only**, configure your model and credentials, and start chatting. A remote-only setup does not require installing the local engine.
 
@@ -231,8 +231,8 @@ All three share the same Flutter UI, DSH `0.3.0-rc.2` local engine, SSH / DSH Re
 <summary><b>How do I install and update on iOS and HarmonyOS? What if Android rejects an update?</b></summary>
 <br>
 
-- **iOS:** download `*-ios-unsigned.ipa` from [GitHub Releases](https://github.com/ccch1mneyyy/dsh-go/releases/latest) and sign it with your Apple ID or developer certificate (or build in Xcode via [app/ios/README.md](app/ios/README.md)). Re-signing with the same Bundle ID and certificate updates in place and keeps your data.
-- **HarmonyOS:** download `*-ohos-unsigned.hap` from [GitHub Releases](https://github.com/ccch1mneyyy/dsh-go/releases/latest), sign with a Huawei debug certificate, and sideload via `hdc` (see the [first-device guide](docs/design/harmonyos/first-device.md)). Re-sign with the same certificate to update in place.
+- **iOS:** download `*-ios-unsigned.ipa` from [GitHub Releases](https://github.com/shifuf/dsh-Go/releases/latest) and sign it with your Apple ID or developer certificate (or build in Xcode via [app/ios/README.md](app/ios/README.md)). Re-signing with the same Bundle ID and certificate updates in place and keeps your data.
+- **HarmonyOS:** download `*-ohos-unsigned.hap` from [GitHub Releases](https://github.com/shifuf/dsh-Go/releases/latest), sign with a Huawei debug certificate, and sideload via `hdc` (see the [first-device guide](docs/design/harmonyos/first-device.md)). Re-sign with the same certificate to update in place.
 - **Android signing mismatch:** builds signed with a different key (early test builds or local debug builds) cannot update over an official APK. Export important chats first, then uninstall and reinstall (uninstalling erases local chats and runtime data).
 
 </details>
@@ -315,7 +315,7 @@ Yes. The core code is licensed under [AGPL-3.0](LICENSE), and `sdk/` and `exampl
 - **Android** (Linux x86_64; installs JDK 17, Flutter 3.47.7, and Android SDK/NDK for the DSH `0.3.0-rc.2` runtime — see [CONTRIBUTING.en.md](CONTRIBUTING.en.md) for prerequisites):
 
 ```bash
-git clone https://github.com/ccch1mneyyy/dsh-go.git && cd dsh-go
+git clone https://github.com/shifuf/dsh-Go.git && cd dsh-go
 bash tooling/setup-toolchain.sh && source tooling/env.sh
 bash runtime/build-runtime.sh arm64-v8a
 bash tooling/build-apk.sh -f arm64 --no-companion
@@ -350,7 +350,7 @@ DSH Go is an unofficial community project and is not affiliated with or endorsed
 
 ## Contribute
 
-External pull requests are currently closed; bug reports and feature suggestions are welcome in [Issues](https://github.com/ccch1mneyyy/dsh-go/issues) (see [CONTRIBUTING.en.md](CONTRIBUTING.en.md)). Plugin authors can start with the [plugin guides](docs/plugins/en/README.md) and [SDK](sdk/plugin-kit/README.en.md). Report security vulnerabilities privately via [SECURITY.en.md](SECURITY.en.md).
+External pull requests are currently closed; bug reports and feature suggestions are welcome in [Issues](https://github.com/shifuf/dsh-Go/issues) (see [CONTRIBUTING.en.md](CONTRIBUTING.en.md)). Plugin authors can start with the [plugin guides](docs/plugins/en/README.md) and [SDK](sdk/plugin-kit/README.en.md). Report security vulnerabilities privately via [SECURITY.en.md](SECURITY.en.md).
 
 <a id="community"></a>
 
@@ -373,7 +373,7 @@ External pull requests are currently closed; bug reports and feature suggestions
 
 - **Code license:** licensed under [AGPL-3.0](LICENSE); `sdk/` and `examples/` are **MIT**. Third-party components and assets (including Phase-derived code used under MIT with permission, and [ds-harness-remote](https://github.com/liguobao/ds-harness-remote) protocol compatibility) are detailed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Brand and assets:** the DSH Go name, logo, and mascots (Deepy and Whale girl) are not covered by AGPL-3.0 and may not be used in unauthorized commercial reskins or paid distributions. Ship modified builds under your own name and assets; see [ASSETS.md](ASSETS.md).
-- **Redistribution & collaboration requests:** forking to study, self-host, or build on is welcome. Before publishing a modified or derivative product, please contact the original author [ccch1mneyyy](https://github.com/ccch1mneyyy) via [Issues](https://github.com/ccch1mneyyy/dsh-go/issues) or the [community](#community), credit <https://github.com/ccch1mneyyy/dsh-go> and the original author in the README, in-app About screen, and release page, and preserve required copyright and license notices (these are collaboration requests, not additional restrictions on AGPL-3.0).
+- **Redistribution & collaboration requests:** forking to study, self-host, or build on is welcome. Before publishing a modified or derivative product, please contact the original author [ccch1mneyyy](https://github.com/ccch1mneyyy) via [Issues](https://github.com/shifuf/dsh-Go/issues) or the [community](#community), credit <https://github.com/ccch1mneyyy/dsh-go> and the original author in the README, in-app About screen, and release page, and preserve required copyright and license notices (these are collaboration requests, not additional restrictions on AGPL-3.0).
 - **Acknowledgments:** [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (underlying agent) and [DSH-TUI](https://github.com/ccch1mneyyy/dsh-TUI) (home of the mascots).
 
 <br>

@@ -12491,7 +12491,7 @@ class L10nZh extends L10n {
   String get engineProvidersOfficial => '官方';
 
   @override
-  String get engineProvidersChatGptOfficial => 'ChatGPT 官方订阅';
+  String get engineProvidersChatGptOfficial => 'Codex · ChatGPT 官方订阅';
 
   @override
   String get engineSubscriptionReconnectAccount => '登录原账号';

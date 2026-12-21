@@ -64,8 +64,6 @@ class DrawerConversationList extends ConsumerWidget {
     final versions = ref.watch(drawerReplyVersionsProvider);
     String rowId(String id) => versions?.drawerGroupId(id) ?? id;
     final currentGroup = current == null || readOnly ? null : rowId(current);
-    final pending = ref.watch(pendingInteractionsProvider);
-    final unread = ref.watch(unreadSessionIdsProvider);
     final sort = ref.watch(drawerViewProvider.select((v) => v.sort));
     if (!readOnly && sort == DrawerSort.created) {
       final ids = [
@@ -83,24 +81,28 @@ class DrawerConversationList extends ConsumerWidget {
       final title = sessionTitle(s);
       return Consumer(
         key: ValueKey('session-${rowId(id)}'),
-        builder: (context, ref, _) => SessionTile(
-          title: title,
-          running: s.running,
-          current: id == current || rowId(id) == currentGroup,
-          pending: readOnly ? null : pending[id],
-          unread: !readOnly && unread.contains(id),
-          pinned: pinned,
-          indent: inFolder ? SessionTile.folderIndent : 0,
-          selecting: selecting,
-          selected: ref.watch(drawerSelectionProvider.select((s) => s?.contains(id) ?? false)),
-          badge: readOnly ? null : NativeSessionBadgeSlot(sessionId: id),
-          onTap: selecting ? () => selectionNotifier.toggle(id) : () => onOpen(id),
-          onLongPress: readOnly
-              ? null
-              : selecting
-              ? () => selectionNotifier.toggle(id)
-              : () => onLongPress(s),
-        ),
+        builder: (context, ref, _) {
+          final pending = readOnly ? null : ref.watch(pendingInteractionsProvider.select((items) => items[id]));
+          final unread = !readOnly && ref.watch(unreadSessionIdsProvider.select((items) => items.contains(id)));
+          return SessionTile(
+            title: title,
+            running: s.running,
+            current: id == current || rowId(id) == currentGroup,
+            pending: pending,
+            unread: unread,
+            pinned: pinned,
+            indent: inFolder ? SessionTile.folderIndent : 0,
+            selecting: selecting,
+            selected: ref.watch(drawerSelectionProvider.select((s) => s?.contains(id) ?? false)),
+            badge: readOnly ? null : NativeSessionBadgeSlot(sessionId: id),
+            onTap: selecting ? () => selectionNotifier.toggle(id) : () => onOpen(id),
+            onLongPress: readOnly
+                ? null
+                : selecting
+                ? () => selectionNotifier.toggle(id)
+                : () => onLongPress(s),
+          );
+        },
       );
     }
 
@@ -154,17 +156,26 @@ class DrawerConversationList extends ConsumerWidget {
               },
             ),
           );
-          final bodyKey = ValueKey('folder-body-${folder.id}');
-          add(
-            bodyKey,
-            (_) => DrawerFolderBody(
-              key: bodyKey,
-              open: !folder.collapsed,
-              childrenBuilder: () => [
-                for (final s in items) tile(s, inFolder: true, pinned: pinnedIds.contains(s.sessionId)),
-              ],
-            ),
-          );
+          if (items.isEmpty) {
+            final emptyKey = ValueKey('folder-empty-${folder.id}');
+            add(emptyKey, (_) => DrawerFolderBody(key: emptyKey, open: !folder.collapsed, empty: true));
+          } else if (!folder.collapsed) {
+            for (final session in items) {
+              final memberKey = ValueKey('folder-row-${rowId(session.sessionId)}');
+              final bodyKey = ValueKey('folder-member-${rowId(session.sessionId)}');
+              add(
+                memberKey,
+                (_) => KeyedSubtree(
+                  key: memberKey,
+                  child: DrawerFolderBody(
+                    key: bodyKey,
+                    open: !folder.collapsed,
+                    childBuilder: (_) => tile(session, inFolder: true, pinned: pinnedIds.contains(session.sessionId)),
+                  ),
+                ),
+              );
+            }
+          }
         case DayBlock(:final day, :final items):
           final key = ValueKey('day-${day.name}');
           add(key, (_) => DrawerEyebrow(sessionDayLabels[day]!, key: key));

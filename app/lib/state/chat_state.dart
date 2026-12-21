@@ -15,6 +15,7 @@ import '../usage/usage_stats.dart';
 import 'attachments.dart';
 import 'chat_error_text.dart';
 import 'connection_state.dart';
+import 'unified_conversation_state.dart';
 import 'hosts_state.dart';
 import 'models_state.dart';
 import 'notify_state.dart' show appForegroundProvider, callChatProvider, chatAlertsProvider;
@@ -290,6 +291,7 @@ class CommandNotice {
 class ChatState {
   const ChatState({
     this.items = const [],
+    this.oldestLoadedSeq,
     this.running = false,
     this.streamLost = false,
     this.syncing = false,
@@ -320,6 +322,10 @@ class ChatState {
   });
 
   final List<ChatItem> items;
+
+  /// Lowest durable sequence currently loaded from the Host. Unlike [items],
+  /// this includes turn metadata and command events that may precede messages.
+  final int? oldestLoadedSeq;
   final bool running;
 
   /// The live stream ended with an error; what is shown stays until the next
@@ -413,6 +419,7 @@ class ChatState {
   };
 
   ChatState copyWith({
+    List<ChatItem>? items,
     bool? streamLost,
     bool? syncing,
     bool? resyncing,
@@ -435,7 +442,8 @@ class ChatState {
     int? conversationContinuation,
     bool clearConversationContinuation = false,
   }) => ChatState(
-    items: items,
+    items: items ?? this.items,
+    oldestLoadedSeq: oldestLoadedSeq,
     running: running,
     streamLost: streamLost ?? this.streamLost,
     syncing: syncing ?? this.syncing,
@@ -790,6 +798,7 @@ class ChatController extends Notifier<ChatState> {
   /// questions), across a new or a lost connection.
   ChatState _retained({required bool loading}) => ChatState(
     items: _transcript.items,
+    oldestLoadedSeq: _transcript.oldestSeq,
     title: _transcript.title,
     turns: _transcript.turns,
     todos: _transcript.todos,
@@ -1330,6 +1339,7 @@ class ChatController extends Notifier<ChatState> {
     final pending = _placePending();
     state = ChatState(
       items: items,
+      oldestLoadedSeq: _transcript.oldestSeq,
       running: running,
       streamLost: freshSnapshot ? false : state.streamLost,
       syncing: !_canControl,
@@ -1501,6 +1511,7 @@ class ChatController extends Notifier<ChatState> {
       clearError: !state.streamLost,
       clearNotice: true,
     );
+    ConversationDelivery? conversationDelivery;
     try {
       if (beforeDeliver != null) {
         final go = await beforeDeliver(requestId);
@@ -1553,9 +1564,15 @@ class ChatController extends Notifier<ChatState> {
         }
       }
       if (settledAttachmentRetry()) return true;
+      conversationDelivery = ConversationDelivery(text: body);
+      if (ref.exists(unifiedConversationProvider) && ref.read(unifiedConversationProvider).active != null) {
+        final containerStore = ref.read(unifiedConversationProvider.notifier);
+        await containerStore.bind('dsh', ConversationSession(sessionId));
+        conversationDelivery = await containerStore.prepare('dsh', body, requestId: requestId);
+      }
       final notice = await _deliver(
         operation,
-        body,
+        conversationDelivery.text,
         attachments,
         receipts,
         requestId: requestId,
@@ -1584,6 +1601,7 @@ class ChatController extends Notifier<ChatState> {
         return true;
       }
       final unknown = _outcomeUnknown(e, attachments);
+      if (!unknown) await conversationDelivery?.rollback?.call();
       if (!_currentOperation(operation)) return retire(uncertain: unknown);
       _recordSendFailure(operation, e, unknown: unknown);
       if (unknown) {
@@ -2078,11 +2096,28 @@ class ChatController extends Notifier<ChatState> {
   /// A false send with this identity may still receive a durable echo.
   bool awaitingPromptOutcome(String requestId) => _unsettled?.requestId == requestId;
 
-  /// The stop key. What waits in the inbox then goes right away, as if the
-  /// turn had ended: DSH keeps the inbox across a stop but starts no turn
-  /// for it, so the last waiting prompt is taken out and put back, which
-  /// wakes it with the order unchanged. Resolves to what could not be put
-  /// back (the screen returns it to the composer).
+  /// Unlike cancel, a pause leaves the native inbox parked without waking it.
+  Future<bool> pauseForEngineSwitch() async {
+    final client = _client;
+    if (client == null || !_canControl || _delivering.isNotEmpty || state.syncing || state.streamLost) return false;
+    if (!state.running) return true;
+    final operation = _ChatOperation(ref, client, _syncScope);
+    if (!await _stop(operation, failure: appL10n.stateChatStopFailed)) return false;
+    final idle = await _waitForIdleAfterStop(operation);
+    if (!idle && _currentOperation(operation)) _endStopping(appL10n.stateChatStopFailed);
+    return idle && _currentOperation(operation);
+  }
+
+  Future<void> readConversationHistory() async {
+    while (state.hasMoreHistory) {
+      final before = state.oldestLoadedSeq;
+      await loadOlder();
+      if (!ref.mounted || state.error != null || state.oldestLoadedSeq == before) {
+        throw StateError('conversation/history-incomplete');
+      }
+    }
+  }
+
   Future<List<PendingPrompt>> cancel() async {
     final client = _client;
     if (client == null || !_canControl || !state.running || state.stopping) return const [];

@@ -1,19 +1,60 @@
 import 'package:dsh_app/desktop/platform.dart';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
+import 'package:dsh_app/state/agent_backend_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
+import 'package:dsh_app/ui/chat/agent_chat_screen.dart';
+import 'package:dsh_app/ui/chat/chat_screen.dart';
+import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/shell/home_shell.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../chat/support/harness.dart' show testTheme;
+import '../chat/support/harness.dart' show pumpFrames, testApp, testTheme;
 import '../desktop/support.dart' show desktopOverrides, useDesktop;
+import 'adaptive/support.dart' show homeOverrides, useWindow;
 import 'golden_harness.dart';
 
 void main() {
+  testWidgets('only the visible chat resizes for the keyboard and a visited editor stays mounted', (tester) async {
+    useWindow(tester, const Size(390, 844));
+    String? backend;
+    await tester.pumpWidget(
+      testApp(
+        const HomeShell(),
+        overrides: [
+          ...homeOverrides(session: null),
+          activeAgentBackendProvider.overrideWith((ref) => backend),
+          agentBackendsConnectionProvider.overrideWithValue(null),
+        ],
+      ),
+    );
+    await pumpFrames(tester);
+    expect(find.byType(AgentChatScreen, skipOffstage: false), findsNothing);
+    final container = ProviderScope.containerOf(tester.element(find.byType(HomeShell)));
+    final editor = tester.state(find.byType(Composer));
+    final native = tester.getRect(find.byType(Composer));
+    backend = 'codex';
+    container.invalidate(activeAgentBackendProvider);
+    await pumpFrames(tester);
+    expect(find.byType(AgentChatScreen), findsOneWidget);
+    tester.view.padding = const FakeViewPadding(top: 48);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 700);
+    await pumpFrames(tester);
+    expect(tester.getRect(find.byType(Composer)).bottom, closeTo(844 - 350 - 16, 0.1));
+    expect(tester.getRect(find.byWidget(editor.widget, skipOffstage: false)), native);
+    backend = null;
+    container.invalidate(activeAgentBackendProvider);
+    await pumpFrames(tester);
+    expect(find.byType(ChatScreen), findsOneWidget);
+    expect(tester.state(find.byType(Composer)), same(editor));
+    expect(tester.getRect(find.byType(Composer)).bottom, closeTo(844 - 350 - 16, 0.1));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('HomeShell drawer and quick-panel swipes do not rebuild chatBuilder on frame 1', (tester) async {
     usePhoneSurface(tester);
     var chatBuilds = 0;
@@ -81,10 +122,7 @@ void main() {
           data: MediaQueryData(size: const Size(390, 844), disableAnimations: disabled),
           child: goldenApp(
             home: HomeShell(
-              chatBuilder: (_) => _StatefulChatProbe(
-                onInit: () => inits++,
-                onDispose: () => disposes++,
-              ),
+              chatBuilder: (_) => _StatefulChatProbe(onInit: () => inits++, onDispose: () => disposes++),
             ),
             brightness: Brightness.light,
             overrides: [

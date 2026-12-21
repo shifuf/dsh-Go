@@ -125,11 +125,7 @@ ApprovalRequest _extApproval(
   },
 );
 
-AgentChatView _liveView(
-  String backendId, {
-  String mode = 'default',
-  bool syntheticBypass = false,
-}) => AgentChatView(
+AgentChatView _liveView(String backendId, {String mode = 'default', bool syntheticBypass = false}) => AgentChatView(
   backendId: backendId,
   session: AgentLiveSession(
     key: '$backendId/s1',
@@ -166,11 +162,7 @@ void main() {
       testApp(
         overrides: [riskNoticeStoreProvider.overrideWithValue(_TestRiskStore())],
         Scaffold(
-          body: ApprovalCard(
-            request: dshReq,
-            onRespond: (_, _) async {},
-            onAllowAll: (_) async => nativeAllowAll++,
-          ),
+          body: ApprovalCard(request: dshReq, onRespond: (_, _) async {}, onAllowAll: (_) async => nativeAllowAll++),
         ),
       ),
     );
@@ -256,7 +248,12 @@ void main() {
   testWidgets('ToolGroupRow gates onAllowAlways per request on offersAllowAlways', (tester) async {
     usePhoneView(tester);
     final reqNoAlways = _extApproval('p1', callId: 'c1', allowAlways: false);
-    final reqWithAlways = _extApproval('p3', callId: 'c3', allowAlways: true, allowAlwaysLabel: 'Always allow npm test');
+    final reqWithAlways = _extApproval(
+      'p3',
+      callId: 'c3',
+      allowAlways: true,
+      allowAlwaysLabel: 'Always allow npm test',
+    );
     final items = <ChatItem>[
       ToolChatItem(
         callId: 'c1',
@@ -371,10 +368,7 @@ void main() {
         Builder(
           builder: (context) => Scaffold(
             body: Center(
-              child: FilledButton(
-                onPressed: () => unawaited(showAgentModeSheet(context)),
-                child: const Text('open'),
-              ),
+              child: FilledButton(onPressed: () => unawaited(showAgentModeSheet(context)), child: const Text('open')),
             ),
           ),
         ),
@@ -419,6 +413,7 @@ void main() {
         overrides: [
           activeHostProvider.overrideWith(() => _FixedHost(host)),
           agentBackendsProvider.overrideWith((ref) async => null),
+          modelChannelsProvider.overrideWith((ref) async => null),
           agentChatProvider.overrideWith(() => asleepController),
           riskNoticeStoreProvider.overrideWithValue(_TestRiskStore()),
         ],
@@ -465,6 +460,7 @@ void main() {
           activeHostProvider.overrideWith(() => _FixedHost(HostRef.local)),
           activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(fakeConnection)),
           agentBackendsProvider.overrideWith((ref) async => null),
+          modelChannelsProvider.overrideWith((ref) async => null),
           agentChatProvider.overrideWith(() => asleepController),
           riskNoticeStoreProvider.overrideWithValue(_TestRiskStore()),
         ],

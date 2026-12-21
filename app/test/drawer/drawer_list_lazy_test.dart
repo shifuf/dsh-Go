@@ -2,7 +2,6 @@ import 'package:dsh_app/state/drawer_view_state.dart';
 import 'package:dsh_app/state/session_attention_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/workspaces_state.dart';
-import 'package:dsh_app/ui/common/expand_reveal.dart';
 import 'package:dsh_app/ui/shell/drawer/drawer_list.dart';
 import 'package:dsh_app/ui/shell/drawer/folder_header.dart';
 import 'package:dsh_app/ui/shell/drawer/session_tile.dart';
@@ -44,6 +43,19 @@ class _Workspaces extends WorkspacesController {
   void pin(String id) => state = state.copyWith(pinnedSessionIds: [id]);
 }
 
+class _UnreadIds extends Notifier<Set<String>> {
+  _UnreadIds(this.initial);
+
+  final Set<String> initial;
+
+  @override
+  Set<String> build() => initial;
+
+  void set(Set<String> ids) => state = ids;
+}
+
+final _unreadIdsProvider = NotifierProvider<_UnreadIds, Set<String>>(() => _UnreadIds(const {}));
+
 Future<ProviderContainer> _pump(
   WidgetTester tester,
   List<SessionSummary> sessions, {
@@ -63,7 +75,8 @@ Future<ProviderContainer> _pump(
         workspacesProvider.overrideWith(() => workspaces ?? _Workspaces()),
         currentSessionProvider.overrideWith(() => FakeCurrentSession(null)),
         pendingInteractionsProvider.overrideWith(() => FixedPending(const {})),
-        unreadSessionIdsProvider.overrideWithValue(unread),
+        unreadSessionIdsProvider.overrideWith((ref) => ref.watch(_unreadIdsProvider)),
+        _unreadIdsProvider.overrideWith(() => _UnreadIds(unread)),
       ],
       home: Scaffold(
         body: Center(
@@ -99,7 +112,8 @@ Future<ProviderContainer> _pump(
   return ProviderScope.containerOf(tester.element(find.byType(DrawerConversationList)));
 }
 
-Finder get _scrollable => find.descendant(of: find.byType(DrawerConversationList), matching: find.byType(Scrollable));
+Finder get _scrollable =>
+    find.descendant(of: find.byType(DrawerConversationList), matching: find.byType(Scrollable)).first;
 
 Finder _tile(String id) => find.byKey(ValueKey('session-$id'));
 
@@ -149,6 +163,20 @@ void main() {
     final tile = tester.widget<SessionTile>(find.descendant(of: _tile('s1'), matching: find.byType(SessionTile)));
     expect(tile.selected, isTrue);
     expect(container.read(drawerSelectionProvider), {'s0', 's1'});
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('unread changes update visible rows without rebuilding the unfiltered list', (tester) async {
+    final container = await _pump(tester, List.generate(50, _Session.new));
+    final listFinder = find.descendant(of: find.byType(DrawerConversationList), matching: find.byType(ListView));
+    final list = tester.widget<ListView>(listFinder);
+
+    container.read(_unreadIdsProvider.notifier).set({'s0'});
+    await tester.pump();
+
+    expect(tester.widget<ListView>(listFinder), same(list));
+    final tile = tester.widget<SessionTile>(find.descendant(of: _tile('s0'), matching: find.byType(SessionTile)));
+    expect(tile.unread, isTrue);
     expect(tester.takeException(), isNull);
   });
 
@@ -234,7 +262,44 @@ void main() {
     expect(sessions.every((s) => s.titleReads == 0), isTrue);
   });
 
-  testWidgets('folder reveal state survives index changes and renaming during collapse', (tester) async {
+  testWidgets('opening a 1347-member folder only prepares nearby rows and can reach the last member', (tester) async {
+    final sessions = List.generate(1347, _Session.new);
+    final opened = <String>[];
+    await _pump(
+      tester,
+      sessions,
+      view: DrawerView(
+        loaded: true,
+        folders: [
+          DrawerFolder(id: 'f', name: 'Archive', collapsed: true, sessionIds: [for (final s in sessions) s.sessionId]),
+        ],
+      ),
+      onOpen: opened.add,
+      animations: true,
+    );
+
+    await tester.tap(find.widgetWithText(DrawerFolderHeader, 'Archive'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(_tile('s0'), findsOneWidget);
+    expect(sessions.where((s) => s.titleReads > 0).length, lessThan(30));
+    expect(sessions.last.titleReads, 0);
+
+    final position = tester.state<ScrollableState>(_scrollable).position;
+    for (var i = 0; i < 3; i++) {
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump();
+    }
+    final last = _tile('s1346');
+    final tile = tester.widget<SessionTile>(find.descendant(of: last, matching: find.byType(SessionTile)));
+    expect(tile.indent, SessionTile.folderIndent);
+    await tester.tap(last);
+    expect(opened, ['s1346']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('folder member rows preserve keyed state through index changes and collapse', (tester) async {
     final container = await _pump(
       tester,
       List.generate(4, _Session.new),
@@ -246,31 +311,23 @@ void main() {
       ),
       animations: true,
     );
-    final body = find.byKey(const ValueKey('folder-body-f'));
-    final reveal = find.descendant(of: body, matching: find.byType(ExpandReveal));
-    final state = tester.state(reveal);
+    final member = find.byKey(const ValueKey('folder-row-s1'));
+    expect(member, findsOneWidget);
+    final element = tester.element(member);
     container.read(drawerSelectionProvider.notifier).start(); // Removes leading.
     await tester.pump();
-    expect(tester.state(reveal), same(state));
+    expect(tester.element(member), same(element));
 
     await tester.tap(find.widgetWithText(DrawerFolderHeader, 'Folder'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-    final partialHeight = tester.getSize(body).height;
-    expect(partialHeight, greaterThan(0));
-    expect(partialHeight, lessThan(2 * SessionTile.height));
+    expect(member, findsNothing);
     await container.read(drawerViewProvider.notifier).updateFolder('f', name: 'Renamed');
     await tester.pump();
-    expect(tester.state(reveal), same(state));
-    expect(tester.getSize(body).height, closeTo(partialHeight, 0.01));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(_tile('s1'), findsNothing);
+    expect(find.widgetWithText(DrawerFolderHeader, 'Renamed'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(DrawerFolderHeader, 'Renamed'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(_tile('s1'), findsOneWidget);
-    expect(tester.getSize(body).height, 2 * SessionTile.height);
+    expect(member, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

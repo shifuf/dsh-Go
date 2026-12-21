@@ -28,6 +28,7 @@ class ChatRowList extends ConsumerStatefulWidget {
   const ChatRowList({
     super.key,
     required this.rows,
+    required this.index,
     required this.buildRow,
     this.turns = const [],
     this.waiting = 0,
@@ -35,10 +36,14 @@ class ChatRowList extends ConsumerStatefulWidget {
     this.bottomInset = 0,
     this.scrolledUnder,
     this.scrollable = true,
+    this.asSliver = false,
     this.toTop,
   });
 
   final List<ChatRow> rows;
+
+  /// [ChatRowsCache.index] keeps its identity across draft-only patches.
+  final Map<String, int> index;
   final Widget Function(ChatRow row) buildRow;
 
   /// The conversation's turns: where the running one starts (it stays below
@@ -58,9 +63,11 @@ class ChatRowList extends ConsumerStatefulWidget {
   /// As [ChatList.scrolledUnder].
   final ValueNotifier<double>? scrolledUnder;
 
-  /// False: a plain column of the same rows for a page that scrolls itself
-  /// (no following, no insets).
+  /// False: the same rows without a list of their own, for a parent scroll view.
   final bool scrollable;
+
+  /// Whether the non-scrollable rows are returned as a lazy sliver.
+  final bool asSliver;
 
   /// As [ChatList.toTop]: the status bar's tap goes to the top (iOS).
   final StatusBarTop? toTop;
@@ -155,66 +162,71 @@ class _ChatRowListState extends ConsumerState<ChatRowList> with TickerProviderSt
     final previousKeys = _index;
     final previousTurns = _turns;
     final hadSplit = _splitChosen;
-    final hadPending = previousRows.any((row) => row is PendingRow);
+    final hadPending = _lastPendingCount > 0;
     _rows = rows;
     _turns = turns;
-    _index = {for (var i = 0; i < rows.length; i++) rows[i].key: i};
-
-    // Another conversation in the same place: it opens as if new.
-    if (previousRows.isNotEmpty && rows.isNotEmpty && !previousRows.any((row) => _index.containsKey(row.key))) {
-      _splitChosen = false;
-      _splitKey = null;
-      _fresh.clear();
-      _settling.clear();
-      _lastPendingCount = rows.whereType<PendingRow>().length;
-      _stopGlide();
-      _pinned = true;
-      _goingUp = false;
-      _followNow = true;
-      _afterFrame(() {
-        _showJump.value = false;
-        _hasNew.value = false;
-        _newCount.value = 0;
-      });
-    } else if (_pinned && hadSplit) {
-      // 只在眼前这一轮结束时平滑收起。
-      _settling.addAll(_ChatListState._turnsSettling(previousTurns, turns));
-    }
-    if (_settling.isNotEmpty) _ChatListState._settlePieces(_settling, _rows, _index, _afterFrame);
-
-    _fresh.removeWhere((key, _) => !_index.containsKey(key));
-    if (_splitChosen) _ChatListState._markFreshRows(_fresh, _rows, _split, previousKeys, hadPending: hadPending);
-
-    final pending = rows.whereType<PendingRow>().length;
-    if (pending > _lastPendingCount) {
-      // 自己刚发了消息:无论之前翻到哪,都回到底部。
-      _pinned = true;
-      _goingUp = false;
-      _followNow = true;
-      _afterFrame(() {
-        _hasNew.value = false;
-        _newCount.value = 0;
-      });
-    }
-    _lastPendingCount = pending;
-
+    _index = widget.index;
     final last = turns.lastOrNull;
     final running = last != null && last.running ? last.startSeq : null;
-    if (!_splitChosen) {
-      _splitChosen = true;
-      _splitKey = _ChatListState._lastStableKeyIn(_rows, beforeSeq: running);
-      _snapNext = true;
-    } else if (_splitKey != null && !_index.containsKey(_splitKey)) {
-      // 锚点行被替换(重新同步后结构变了):重新分界,贴底时跟上。
-      final folded = _rows.whereType<TurnProcessRow>().where((row) => row.rows.any((child) => child.key == _splitKey));
-      _splitKey = folded.isEmpty ? _ChatListState._lastStableKeyIn(_rows, beforeSeq: running) : folded.first.key;
+    final structureChanged = !identical(previousKeys, _index);
+    if (structureChanged) {
+      final pending = rows.reversed.takeWhile((row) => row is PendingRow).length;
+
+      // Another conversation in the same place: it opens as if new.
+      if (previousRows.isNotEmpty && rows.isNotEmpty && !previousRows.any((row) => _index.containsKey(row.key))) {
+        _splitChosen = false;
+        _splitKey = null;
+        _fresh.clear();
+        _settling.clear();
+        _lastPendingCount = pending;
+        _stopGlide();
+        _pinned = true;
+        _goingUp = false;
+        _followNow = true;
+        _afterFrame(() {
+          _showJump.value = false;
+          _hasNew.value = false;
+          _newCount.value = 0;
+        });
+      } else if (_pinned && hadSplit) {
+        // 只在眼前这一轮结束时平滑收起。
+        _settling.addAll(_ChatListState._turnsSettling(previousTurns, turns));
+      }
+      if (_settling.isNotEmpty) _ChatListState._settlePieces(_settling, _rows, _index, _afterFrame);
+
+      _fresh.removeWhere((key, _) => !_index.containsKey(key));
+      if (_splitChosen) _ChatListState._markFreshRows(_fresh, _rows, _split, previousKeys, hadPending: hadPending);
+
+      if (pending > _lastPendingCount) {
+        // 自己刚发了消息:无论之前翻到哪,都回到底部。
+        _pinned = true;
+        _goingUp = false;
+        _followNow = true;
+        _afterFrame(() {
+          _hasNew.value = false;
+          _newCount.value = 0;
+        });
+      }
+      _lastPendingCount = pending;
+
+      if (!_splitChosen) {
+        _splitChosen = true;
+        _splitKey = _ChatListState._lastStableKeyIn(_rows, beforeSeq: running);
+        _snapNext = true;
+      } else if (_splitKey != null && !_index.containsKey(_splitKey)) {
+        // 锚点行被替换(重新同步后结构变了):重新分界,贴底时跟上。
+        final folded = _rows.whereType<TurnProcessRow>().where(
+          (row) => row.rows.any((child) => child.key == _splitKey),
+        );
+        _splitKey = folded.isEmpty ? _ChatListState._lastStableKeyIn(_rows, beforeSeq: running) : folded.first.key;
+      }
     }
 
     if (!widget.scrollable) return;
     if (_pinned) {
       _follow();
     } else {
-      final added = hadSplit
+      final added = structureChanged && hadSplit
           ? _ChatListState._addedRows(_rows, _split, previousKeys, previousRows: previousRows, hadPending: hadPending)
           : 0;
       if (added > 0 || _rows.length != previousRows.length || running != null) {
@@ -256,6 +268,15 @@ class _ChatRowListState extends ConsumerState<ChatRowList> with TickerProviderSt
     }
 
     if (!widget.scrollable) {
+      if (widget.asSliver) {
+        return SliverList(
+          delegate: SliverChildBuilderDelegate(
+            (context, index) => frameAt(index),
+            childCount: _rows.length,
+            findChildIndexCallback: (key) => key is ValueKey<String> ? _index[key.value] : null,
+          ),
+        );
+      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [for (var i = 0; i < _rows.length; i++) frameAt(i)],

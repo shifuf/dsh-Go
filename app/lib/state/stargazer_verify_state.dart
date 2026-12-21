@@ -1,4 +1,4 @@
-// Verifies a person's GitHub Star on `ccch1mneyyy/dsh-go` using the zero-scope
+// Verifies a person's GitHub Star on `shifuf/dsh-Go` using the zero-scope
 // GitHub OAuth credential shared with Creative Workshop (`workshopAccountProvider`),
 // then claims their global sequential Whale Island number & authoritative DNA.
 

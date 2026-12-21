@@ -24,7 +24,6 @@ import '../../state/quick_panel_state.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../bots/bot_alerts.dart';
-import '../common/fluid_bits.dart' show FluidFadeIn;
 import '../chat/agent_chat_screen.dart';
 import '../chat/chat_screen.dart';
 import '../chat/composer_toast.dart' show composerToastGap;
@@ -94,7 +93,48 @@ class HomeShell extends ConsumerStatefulWidget {
   ConsumerState<HomeShell> createState() => _HomeShellState();
 }
 
+/// Preserve a visited page's editor and scroll position. Offstage still lays
+/// out its child, so hide the active page's keyboard from the other viewport.
+class _ChatPage extends StatelessWidget {
+  const _ChatPage({required this.visible, required this.child});
+
+  final bool visible;
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (child == null) return const SizedBox.shrink();
+    final media = MediaQuery.of(context);
+    return Visibility(
+      visible: visible,
+      maintainState: true,
+      child: MediaQuery(
+        data: visible ? media : media.copyWith(viewInsets: EdgeInsets.zero, padding: media.viewPadding),
+        child: child!,
+      ),
+    );
+  }
+}
+
 class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateMixin {
+  ChatScreen? _dshChat;
+  AgentChatScreen? _agentChat;
+
+  Widget _chatPages(bool external) {
+    if (external) {
+      _agentChat ??= AgentChatScreen(onOpenDrawer: _onMenu);
+    } else {
+      _dshChat ??= ChatScreen(onOpenDrawer: _onMenu, backdrop: false);
+    }
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        _ChatPage(visible: !external, child: _dshChat),
+        _ChatPage(visible: external, child: _agentChat),
+      ],
+    );
+  }
+
   late final AnimationController _drawer = AnimationController(
     vsync: this,
     duration: AppMotion.emphasized,
@@ -345,23 +385,8 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
     // An external agent engine (Claude Code, Codex…) has its own chat, and the
     // panels show its conversation, new or not, instead of the DSH one behind it;
     // opening a DSH conversation from the drawer goes back to DSH.
-    final engine = ref.watch(activeAgentBackendProvider);
-    final external = engine != null;
-    ref.listen(currentSessionProvider, (previous, next) {
-      if (next != null && next != previous && ref.read(activeAgentBackendProvider) != null) {
-        unawaited(ref.read(agentBackendChoiceProvider.notifier).select(null));
-      }
-    });
-    // Another engine is another page: an agent's eases in rather than
-    // swapping under the finger that picked it.
-    final chat =
-        widget.chatBuilder?.call(_onMenu) ??
-        KeyedSubtree(
-          key: ValueKey(engine ?? ''),
-          child: external
-              ? FluidFadeIn(child: AgentChatScreen(onOpenDrawer: _onMenu))
-              : ChatScreen(onOpenDrawer: _onMenu, backdrop: false),
-        );
+    final external = ref.watch(activeAgentBackendProvider.select((backend) => backend != null));
+    final chat = widget.chatBuilder?.call(_onMenu) ?? _chatPages(external);
     // The floating pet outside the app hears every pet state.
     ref.listen<void>(petOverlayBridgeProvider, (_, _) {});
     // Keep the phone's cross-device HiveNode mesh link alive while connected to a paired computer.
@@ -668,12 +693,13 @@ class _DrawerOverlay extends StatelessWidget {
       child: RepaintBoundary(child: drawer),
       builder: (context, drawer) {
         final progress = animation.value;
+        final shown = progress > 0.001;
         return Stack(
           fit: StackFit.expand,
           children: [
             Positioned.fill(
               child: IgnorePointer(
-                ignoring: progress == 0,
+                ignoring: !shown,
                 child: GestureDetector(
                   onTap: onClose,
                   child: ColoredBox(color: scrim.withValues(alpha: scrim.a * progress)),
@@ -689,7 +715,7 @@ class _DrawerOverlay extends StatelessWidget {
               bottom: 0,
               width: width,
               child: Visibility(
-                visible: progress > 0,
+                visible: shown,
                 maintainState: true,
                 child: Transform.translate(
                   offset: Offset((progress - 1) * (width + 24) * (fromRight ? -1 : 1), 0),

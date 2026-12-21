@@ -203,8 +203,7 @@ class AgentBackendInfo {
     if (loginInSession) 'loginInSession': true,
     if (installVersion != null) 'install': {'version': installVersion},
     if (resumable) 'resumable': true,
-    if (apiKey case final key?)
-      'apiKey': {'id': key.id, 'name': key.name, 'keyTail': ?key.keyTail},
+    if (apiKey case final key?) 'apiKey': {'id': key.id, 'name': key.name, 'keyTail': ?key.keyTail},
     if (activeChannel case final channel?)
       'activeChannel': {
         'id': channel.id,
@@ -269,6 +268,8 @@ class AgentLiveSession {
     this.lastActive,
     this.clients,
     this.phoneSessionId,
+    this.queuePaused = false,
+    this.queued = const [],
   });
 
   factory AgentLiveSession.fromJson(Object? json) {
@@ -287,6 +288,8 @@ class AgentLiveSession {
       lastActive: _instant(map['lastActive']),
       clients: asInt(map['clients']),
       phoneSessionId: asString(map['phoneSessionId']),
+      queuePaused: asBool(map['queuePaused']) ?? false,
+      queued: asListOrEmpty(map['queued']).whereType<String>().toList(growable: false),
     );
   }
 
@@ -301,6 +304,8 @@ class AgentLiveSession {
   final DateTime? lastActive;
   final int? clients;
   final String? phoneSessionId;
+  final bool queuePaused;
+  final List<String> queued;
 
   /// The turn running when this was read.
   final AgentTurnTarget? turn;
@@ -502,6 +507,7 @@ class AgentSessionCapabilities {
     this.account = false,
     this.login = false,
     this.queues = false,
+    this.queuePause = false,
     this.goals = false,
     this.subagents = false,
     this.subagentHistory = false,
@@ -536,6 +542,7 @@ class AgentSessionCapabilities {
       account: asBool(map['account']) ?? false,
       login: asBool(asMap(map['auth'])?['login']) ?? false,
       queues: asBool(map['queues']) ?? false,
+      queuePause: asBool(map['queuePause']) ?? false,
       goals: asBool(map['goals']) ?? false,
       subagents: asBool(map['subagents']) ?? false,
       subagentHistory: asBool(map['subagentHistory']) ?? false,
@@ -580,6 +587,9 @@ class AgentSessionCapabilities {
   /// Input sent while a turn runs waits for it (announced as `pending.changed`)
   /// instead of being refused. False from a Host too old to say.
   final bool queues;
+
+  /// ACP Host queues can be paused and resumed while switching sessions.
+  final bool queuePause;
 
   /// A goal can be set, paused, resumed and cleared ([AgentChannel.setGoal]).
   final bool goals;
@@ -629,6 +639,7 @@ class AgentSessionCapabilities {
     account: account,
     login: login,
     queues: queues,
+    queuePause: queuePause,
     goals: goals,
     subagents: subagents,
     subagentHistory: subagentHistory,
@@ -751,6 +762,26 @@ class AgentSubmitReceipt {
   final bool accepted;
   final String? reason;
   final bool dropped;
+}
+
+class AgentQueueGateReceipt {
+  const AgentQueueGateReceipt({required this.state, required this.persisted, required this.queued});
+
+  factory AgentQueueGateReceipt.fromJson(Object? json) {
+    final map = asMapOrEmpty(json);
+    return AgentQueueGateReceipt(
+      state: asString(map['state']) ?? 'unknown',
+      persisted: asBool(map['persisted']) ?? false,
+      queued: asListOrEmpty(map['queued']).whereType<String>().toList(growable: false),
+    );
+  }
+
+  final String state;
+  final bool persisted;
+  final List<String> queued;
+
+  bool get paused => state == 'paused';
+  bool get resumed => state == 'resumed';
 }
 
 /// Something the Host pushed on the channel.
@@ -990,6 +1021,15 @@ class AgentChannel {
       receipt,
     );
   }
+
+  /// Freeze an ACP Host queue after a confirmed stop and matching turn end.
+  /// Native Claude/Codex queues return `queue-pause-unsupported`.
+  Future<AgentQueueGateReceipt> pauseQueue(String key) async =>
+      AgentQueueGateReceipt.fromJson(await request('queue-pause', {'key': key}, timeout: const Duration(seconds: 8)));
+
+  /// Allow a previously paused ACP Host queue to drain in arrival order.
+  Future<AgentQueueGateReceipt> resumeQueue(String key) async =>
+      AgentQueueGateReceipt.fromJson(await request('queue-resume', {'key': key}, timeout: const Duration(seconds: 8)));
 
   /// [decision]: `allow-once`, `allow-always` (with the backend's [optionId]
   /// when it offers several) or `reject`.
@@ -1235,8 +1275,9 @@ class AgentChannel {
   Future<AgentUpdateInfo> checkBackendUpdate(String backend) async =>
       AgentUpdateInfo.fromJson(await request('check-update', {'backend': backend}));
 
-  Future<AgentInstallResult> installBackend(String backend, {String? version}) async =>
-      AgentInstallResult.fromJson(await request('install', {'backend': backend, if (version != null) 'version': version}, timeout: const Duration(minutes: 10)));
+  Future<AgentInstallResult> installBackend(String backend, {String? version}) async => AgentInstallResult.fromJson(
+    await request('install', {'backend': backend, 'version': ?version}, timeout: const Duration(minutes: 10)),
+  );
 
   Future<Object?> request(
     String op,

@@ -18,6 +18,9 @@ import 'agent_transcript_cache.dart';
 import 'attachments.dart' show DraftAttachment, withUploadedFiles;
 import 'chat_state.dart' show PendingPrompt, SendMode;
 import 'connection_state.dart';
+import 'app_notes.dart';
+import 'conversation_switch.dart';
+import 'unified_conversation_state.dart';
 import 'hosts_state.dart';
 import 'sessions_state.dart';
 import 'workspaces_state.dart';
@@ -96,9 +99,7 @@ class StartupAgentController extends Notifier<String?> {
   }
 }
 
-final startupAgentProvider = NotifierProvider<StartupAgentController, String?>(
-  StartupAgentController.new,
-);
+final startupAgentProvider = NotifierProvider<StartupAgentController, String?>(StartupAgentController.new);
 
 /// The agent engine the chat uses on the active Host: null is DSH itself,
 /// else an external backend id (`claude`, `codex`, `acp:agy`…). Kept per Host.
@@ -149,8 +150,12 @@ class AgentBackendChoiceController extends Notifier<String?> {
   }
 
   final Set<String> _appliedStartupKeys = {};
+  final Map<String, int> _selectionRevisions = {};
+  final Map<String, int> _switchCounts = {};
   String _key = '';
   int _seq = 0;
+
+  bool get switching => (_switchCounts[_key] ?? 0) > 0;
 
   @override
   String? build() {
@@ -172,7 +177,7 @@ class AgentBackendChoiceController extends Notifier<String?> {
     return null;
   }
 
-  Future<void> _persistLastUsed(String key, String? backendId) async {
+  Future<bool> _persistLastUsed(String key, String? backendId) async {
     if (backendId == null) {
       _initialChoices.remove(key);
     } else {
@@ -180,8 +185,10 @@ class AgentBackendChoiceController extends Notifier<String?> {
     }
     try {
       final prefs = await SharedPreferences.getInstance();
-      backendId == null ? await prefs.remove(key) : await prefs.setString(key, backendId);
-    } catch (_) {}
+      return backendId == null ? await prefs.remove(key) : await prefs.setString(key, backendId);
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> _load(String key, String startupKey, bool applyStartup, int seq) async {
@@ -191,31 +198,81 @@ class AgentBackendChoiceController extends Notifier<String?> {
       final cleanLast = (lastUsed == null || lastUsed.isEmpty) ? null : lastUsed;
       final rawStartup = applyStartup ? prefs.getString(startupKey) : null;
       final cleanStartup = (rawStartup == null || rawStartup.isEmpty) ? null : rawStartup;
-      final resolved = applyStartup
-          ? resolveInitialChoice(startup: cleanStartup, lastUsed: cleanLast)
-          : cleanLast;
+      final resolved = applyStartup ? resolveInitialChoice(startup: cleanStartup, lastUsed: cleanLast) : cleanLast;
       if (cleanStartup != null && resolved != cleanLast) {
         await _persistLastUsed(key, resolved);
       }
-      if (ref.mounted && _key == key && _seq == seq) {
-        state = resolved;
+      if (!ref.mounted || _key != key || _seq != seq) return;
+      if (cleanStartup == null) {
+        await ref.read(unifiedConversationProvider.notifier).ready;
+        if (!ref.mounted || _key != key || _seq != seq) return;
+        final active = ref.read(unifiedConversationProvider).active;
+        if (active != null) {
+          state = active.engine == 'dsh' ? null : active.engine;
+          return;
+        }
       }
+      state = resolved;
     } catch (_) {}
   }
 
   Future<void> select(String? backendId) async {
-    ++_seq;
+    await selectWithResult(backendId);
+  }
+
+  Future<bool> selectWithResult(String? backendId) async {
     final key = _key;
-    state = backendId;
-    if (backendId == null) {
-      _initialChoices.remove(key);
-    } else {
-      _initialChoices[key] = backendId;
-    }
+    final revision = (_selectionRevisions[key] ?? 0) + 1;
+    _selectionRevisions[key] = revision;
+    ++_seq;
+    final previous = state;
+    if (previous == backendId) return true;
+    final host = ref.read(activeHostProvider);
+    _switchCounts.update(key, (count) => count + 1, ifAbsent: () => 1);
+    var engineSwitched = false;
     try {
-      final prefs = await SharedPreferences.getInstance();
-      backendId == null ? await prefs.remove(key) : await prefs.setString(key, backendId);
-    } catch (_) {}
+      final switching = ref.read(conversationEngineSwitchProvider)(backendId, previous ?? 'dsh');
+      if (backendId == null) state = null;
+      if (!await switching) {
+        final currentSelection = _selectionRevisions[key] == revision;
+        if (ref.mounted && currentSelection && ref.read(activeHostProvider) != host) {
+          final ok = await _persistLastUsed(key, backendId);
+          if (!ok) throw StateError('conversation/choice-save-failed');
+          return true;
+        }
+        if (ref.mounted && currentSelection && ref.read(activeHostProvider) == host && backendId == null) {
+          state = previous;
+        }
+        return false;
+      }
+      if (!ref.mounted || _selectionRevisions[key] != revision) return false;
+      engineSwitched = true;
+      if (ref.read(activeHostProvider) == host) state = backendId;
+      final ok = await _persistLastUsed(key, backendId);
+      if (!ok) throw StateError('conversation/choice-save-failed');
+    } catch (error) {
+      final currentSelection = _selectionRevisions[key] == revision;
+      final sameHost = ref.mounted && ref.read(activeHostProvider) == host;
+      if (sameHost) {
+        if (!engineSwitched && currentSelection && backendId == null) state = previous;
+        ref.read(unifiedConversationProvider.notifier).report(error);
+      }
+      return engineSwitched;
+    } finally {
+      final remaining = _switchCounts[key]! - 1;
+      if (remaining == 0) {
+        _switchCounts.remove(key);
+      } else {
+        _switchCounts[key] = remaining;
+      }
+    }
+    return true;
+  }
+
+  void showDshHistory() {
+    ++_seq;
+    _selectionRevisions[_key] = (_selectionRevisions[_key] ?? 0) + 1;
+    state = null;
   }
 }
 
@@ -263,9 +320,7 @@ final activeHostHasNativeDshProvider = Provider<bool>((ref) {
     }
     return hostHasNativeDsh(connectionHasDsh: ref.watch(dshPresenceProvider).value?.installed);
   }
-  return hostHasNativeDsh(
-    connectionHasDsh: ref.watch(activeConnectionProvider.select((c) => c.value?.hasDsh)),
-  );
+  return hostHasNativeDsh(connectionHasDsh: ref.watch(activeConnectionProvider.select((c) => c.value?.hasDsh)));
 });
 
 /// The external backend the chat shows, when one is chosen (or automatically picked on an
@@ -425,8 +480,9 @@ class AgentChatView {
   /// The session's own title; until its log says one, the list's.
   String? get title {
     final title = transcript.title;
-    if (title != null && title.isNotEmpty) return title;
-    return session?.title ?? saved?.title;
+    if (title != null && title.isNotEmpty) return withoutAppNotes(title);
+    final fallback = session?.title ?? saved?.title;
+    return fallback == null ? null : withoutAppNotes(fallback);
   }
 
   String? get model => transcript.model ?? capabilities.model;
@@ -475,11 +531,13 @@ class AgentChatController extends Notifier<AgentChatView> {
 
   final _transcript = AgentTranscript();
   final _toasts = StreamController<String>.broadcast();
+
   /// Coalescing window for pure streaming deltas, matching [ChatController].
   static const _streamBatchWindow = Duration(milliseconds: 32);
 
   AgentChannel? _channel;
   StreamSubscription<AgentChannelPush>? _pushes;
+  AppLifecycleListener? _lifecycle;
   PendingPrompt? _pending;
   Timer? _retryTimer;
   Timer? _flushTimer;
@@ -512,6 +570,11 @@ class AgentChatController extends Notifier<AgentChatView> {
   var _conversation = 0;
   var _reattaching = false;
   Future<bool>? _attaching;
+  bool _runtimeInitialized = false;
+  HostRef? _resourceHost;
+  String? _resourceBackend;
+  DshClient? _resourceClient;
+  bool _disposeRegistered = false;
 
   /// Detached while the app is away ([_park]); attached again on the way back.
   var _parked = false;
@@ -527,14 +590,75 @@ class AgentChatController extends Notifier<AgentChatView> {
 
   String get _hostKey => '${_host.kind.name}.${_host.id}';
 
+  /// A Notifier can rebuild while its provider remains alive. The old agent
+  /// channel belongs to the previous backend/client episode and must stop
+  /// receiving pushes before the new episode is installed.
+  void _retireRuntime() {
+    if (!_runtimeInitialized) return;
+
+    _save();
+    unawaited(_cache.flush());
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _cancelFlush();
+    final idle = _idle;
+    _idle = null;
+    if (idle != null && !idle.isCompleted) idle.complete();
+
+    final lifecycle = _lifecycle;
+    _lifecycle = null;
+    lifecycle?.dispose();
+
+    final pushes = _pushes;
+    _pushes = null;
+    final channel = _channel;
+    _channel = null;
+    unawaited(pushes?.cancel());
+    if (channel != null) unawaited(channel.dispose());
+
+    _attaching = null;
+    _reattaching = false;
+    _resourceHost = null;
+    _resourceBackend = null;
+    _resourceClient = null;
+  }
+
   @override
   AgentChatView build() {
     final backend = ref.watch(activeAgentBackendProvider);
     final connection = ref.watch(agentBackendsConnectionProvider);
-    _host = ref.watch(activeHostProvider);
+    final host = ref.watch(activeHostProvider);
+    final client = connection?.client;
+    final switching = ref.watch(unifiedConversationProvider.select((s) => s.switching));
+    if (_runtimeInitialized &&
+        switching &&
+        _resourceHost == host &&
+        identical(_resourceClient, client) &&
+        backend != _resourceBackend) {
+      return state;
+    }
+    final sameRuntime =
+        _runtimeInitialized &&
+        _resourceHost == host &&
+        _resourceBackend == backend &&
+        identical(_resourceClient, client);
+    if (sameRuntime) return state;
+
+    if (!_disposeRegistered) {
+      _disposeRegistered = true;
+      ref.onDispose(() {
+        _retireRuntime();
+        unawaited(_toasts.close());
+      });
+    }
+    _retireRuntime();
+    _runtimeInitialized = true;
+    _resourceHost = host;
+    _resourceBackend = backend;
+    _resourceClient = client;
+    _host = host;
     _backend = backend ?? '';
     _cache = ref.read(agentTranscriptCacheProvider);
-    // The notifier outlives a rebuild: nothing of the last engine or Host stays.
     final generation = ++_generation;
     _conversation++;
     _parked = false;
@@ -545,25 +669,32 @@ class AgentChatController extends Notifier<AgentChatView> {
     final channel = connection.client.openAgentChannel();
     _channel = channel;
     _pushes = channel.pushes.listen(_onPush);
-    final lifecycle = AppLifecycleListener(onResume: () => unawaited(_reattach()), onPause: _park);
-    ref.onDispose(() {
-      lifecycle.dispose();
-      _retryTimer?.cancel();
-      _cancelFlush();
-      _save();
-      unawaited(_cache.flush());
-      unawaited(_pushes?.cancel());
-      unawaited(channel.dispose());
-      if (identical(_channel, channel)) _channel = null;
-    });
+    _lifecycle = AppLifecycleListener(onResume: () => unawaited(_reattach()), onPause: _park);
     final name = _keyPref(_host, backend);
+    final container = ref.read(unifiedConversationProvider);
+    if (container.active case final conversation?) {
+      final mapped = conversation.sessions[backend];
+      _recalled[name] = mapped == null ? null : (sessionId: mapped.id, cwd: mapped.cwd, title: mapped.title);
+    }
     final known = _recalled.containsKey(name);
     final saved = _recalled[name];
-    if (known && saved == null) return _fresh();
+    if (container.loaded && known && saved == null) {
+      unawaited(Future.microtask(() => _restore(channel, generation)));
+      return _fresh();
+    }
     unawaited(Future.microtask(() => _restore(channel, generation)));
     // Remembered and known already: there in the first frame. Not read yet:
     // nothing shows for the moment that takes, rather than a new chat.
-    return saved == null ? _fresh(loading: true) : _shown(saved);
+    return !container.loaded || saved == null ? _fresh(loading: true) : _shown(saved);
+  }
+
+  /// Called after the switch coordinator has paused this session and captured
+  /// its history. The visible backend is committed after this point, so the
+  /// old channel can be released without racing the pause operation.
+  void retireAfterEngineSwitch() {
+    if (!_runtimeInitialized) return;
+    _retireRuntime();
+    _runtimeInitialized = false;
   }
 
   /// Nothing of a conversation in hand.
@@ -639,6 +770,19 @@ class AgentChatController extends Notifier<AgentChatView> {
   Future<void> _restore(AgentChannel channel, int generation) async {
     final backend = _backend;
     final name = _keyPref(_host, backend);
+    final store = ref.read(unifiedConversationProvider.notifier);
+    await store.ready;
+    if (!ref.mounted || generation != _generation || !identical(channel, _channel)) return;
+    final container = ref.read(unifiedConversationProvider).active;
+    if (container != null) {
+      final mapped = container.sessions[backend];
+      _recalled[name] = mapped == null ? null : (sessionId: mapped.id, cwd: mapped.cwd, title: mapped.title);
+      if (mapped == null) {
+        _blank();
+        state = _fresh();
+        return;
+      }
+    }
     if (!_recalled.containsKey(name)) {
       try {
         final stored = (await SharedPreferences.getInstance()).getString(name);
@@ -655,7 +799,7 @@ class AgentChatController extends Notifier<AgentChatView> {
     }
     if (state.saved != saved) state = _shown(saved);
     // Asleep with nothing kept to show is a new chat: it is in the list still.
-    await _open(saved, generation, wake: _Wake.never, quiet: true);
+    await _open(saved, generation, wake: _Wake.never, quiet: container == null);
   }
 
   static AgentConversation? _decode(String? stored, String backend) {
@@ -695,7 +839,7 @@ class AgentChatController extends Notifier<AgentChatView> {
       sessionId: session.sessionId,
       // The folder it was opened from: where the agent keeps it.
       cwd: same && known.cwd.isNotEmpty ? known.cwd : session.cwd,
-      title: title != null && title.isNotEmpty ? title : session.title ?? (same ? known.title : ''),
+      title: withoutAppNotes(title != null && title.isNotEmpty ? title : session.title ?? (same ? known.title : '')),
     );
   }
 
@@ -776,6 +920,11 @@ class AgentChatController extends Notifier<AgentChatView> {
       }
       final pendingMode = _pendingMode;
       _adopt(attachment);
+      if (attachment.session.queuePaused && attachment.capabilities.queuePause) {
+        final receipt = await channel.resumeQueue(attachment.session.key);
+        if (!receipt.resumed) throw StateError('conversation/resume-unconfirmed');
+        if (receipt.queued.isNotEmpty) throw StateError('conversation/queue-resumed-with-held-inputs');
+      }
       if (pendingMode != null && state.mode != pendingMode) await setMode(pendingMode);
       return true;
     } catch (error) {
@@ -1176,6 +1325,7 @@ class AgentChatController extends Notifier<AgentChatView> {
   Future<bool> send(String text, {bool steer = false, List<DraftAttachment> images = const []}) async {
     final channel = _channel;
     final trimmed = text.trim();
+    if (state.loading || state.opening || ref.read(unifiedConversationProvider).switching) return false;
     if (channel == null || (trimmed.isEmpty && images.isEmpty) || _pending != null) return false;
     if (images.isEmpty && trimmed == '/login' && await _login(channel)) return true;
     final running = state.running;
@@ -1199,6 +1349,7 @@ class AgentChatController extends Notifier<AgentChatView> {
     );
     state = _view(opening: state.session == null, waking: state.saved != null);
     var submitted = false;
+    ConversationDelivery? delivery;
     try {
       // An asleep conversation wakes first: the message goes into its own session.
       if (state.session == null) await _session(channel, generation);
@@ -1213,9 +1364,13 @@ class AgentChatController extends Notifier<AgentChatView> {
         for (final draft in images)
           if (!draft.isImage) await channel.putFile(key, draft.name, draft.bytes),
       ];
+      final store = ref.read(unifiedConversationProvider.notifier);
+      final session = state.session!;
+      await store.bind(_backend, ConversationSession(session.sessionId, cwd: session.cwd, title: session.title ?? ''));
+      delivery = await store.prepare(_backend, trimmed, requestId: id);
       Future<AgentSubmitReceipt> submit(String key) => channel.submit(
         key,
-        withUploadedFiles(trimmed, files),
+        withUploadedFiles(delivery!.text, files),
         clientMessageId: id,
         // The Host runs an ACP agent's follow-up at once when nothing is in its
         // way, so a turn that began meanwhile cannot refuse it.
@@ -1243,9 +1398,10 @@ class AgentChatController extends Notifier<AgentChatView> {
         receipt = await submit(state.session!.key);
       }
       if (!receipt.accepted) {
+        if (receipt.dropped) await delivery.rollback?.call();
         _pending = null;
-        state = _view(error: receipt.reason ?? appL10n.agentBackendBusy);
-        return false;
+        state = _view(error: receipt.dropped ? receipt.reason ?? appL10n.agentBackendBusy : appL10n.agentSubmitUnsure);
+        return !receipt.dropped;
       }
       if (running) {
         // A queued message shows in the backend's own queue from here.
@@ -1255,6 +1411,7 @@ class AgentChatController extends Notifier<AgentChatView> {
       return true;
     } on _Superseded {
       // Another conversation has the screen: this message was not for it.
+      if (!submitted) await delivery?.rollback?.call();
       return false;
     } on AgentImageProblem catch (problem) {
       _pending = null;
@@ -1262,6 +1419,7 @@ class AgentChatController extends Notifier<AgentChatView> {
       return false;
     } catch (error) {
       // An unknown outcome stays unknown: the bubble goes, nothing is resent
+      if (!submitted) await delivery?.rollback?.call();
       // (true: it may have gone). Failing before that, the draft comes back.
       if (!ref.mounted || generation != _generation) return submitted;
       _pending = null;
@@ -1310,6 +1468,49 @@ class AgentChatController extends Notifier<AgentChatView> {
       if (ref.mounted) state = _view(error: _describe(error));
     }
     return true;
+  }
+
+  Future<void> pauseForEngineSwitch() async {
+    if (state.opening || state.loading || _pending != null) throw StateError('conversation/input-unsettled');
+    final channel = _channel;
+    final key = state.session?.key;
+    final queued = state.transcript.queued.any((prompt) => !prompt.dropped);
+    if (key == null) {
+      if (queued) throw StateError('conversation/queue-pause-unsupported');
+      return;
+    }
+    if (channel == null || !state.connected) throw StateError('conversation/offline');
+    if (state.capabilities.queuePause) {
+      final receipt = await channel.pauseQueue(key);
+      if (!receipt.paused || !receipt.persisted) throw StateError('conversation/pause-unconfirmed');
+      return;
+    }
+    if (queued) throw StateError('conversation/queue-pause-unsupported');
+    if (!state.running) return;
+    final generation = _generation;
+    final ended = Completer<void>();
+    _idle = ended;
+    state = _view(stopping: true);
+    try {
+      await channel.cancel(key, turn: _turn);
+      if (state.running) await ended.future.timeout(const Duration(seconds: 10));
+      if (!ref.mounted || generation != _generation || state.running || !state.connected) {
+        throw StateError('conversation/pause-unconfirmed');
+      }
+    } catch (error) {
+      if (ref.mounted && generation == _generation) state = _view(stopping: false, error: _describe(error));
+      rethrow;
+    } finally {
+      if (identical(_idle, ended)) _idle = null;
+    }
+  }
+
+  Future<void> resumeAfterEngineSwitch() async {
+    final channel = _channel;
+    final session = state.session;
+    if (channel == null || session == null || !state.connected || !session.queuePaused) return;
+    final receipt = await channel.resumeQueue(session.key);
+    if (!receipt.resumed) throw StateError('conversation/resume-unconfirmed');
   }
 
   Future<void> stop() async {
@@ -1577,6 +1778,7 @@ class AgentChatController extends Notifier<AgentChatView> {
 
   /// Leaves the session running on the Host and starts a new conversation.
   Future<void> newChat() async {
+    await ref.read(unifiedConversationProvider.notifier).activate(_backend, null, newChat: true);
     final key = state.session?.key;
     _generation++;
     _save();
@@ -1594,6 +1796,9 @@ class AgentChatController extends Notifier<AgentChatView> {
   Future<void> resume(AgentSessionSummary summary) async {
     final channel = _channel;
     if (channel == null) return;
+    await ref
+        .read(unifiedConversationProvider.notifier)
+        .activate(_backend, ConversationSession(summary.id, cwd: summary.cwd, title: summary.title));
     final here = summary.id == state.sessionId;
     // Already here (attached, or asleep with something to read), or on its way.
     if (here && (state.session != null || state.opening || _events.isNotEmpty)) return;

@@ -21,7 +21,7 @@ const KEY = 'dsh-k7m3x9qp';
 const TOKEN = 'dshc_' + 'A'.repeat(43);
 const CN = 'https://dshgo-cn.oss-cn-hongkong.aliyuncs.com/';
 const CN_URL = `${CN}${VERSION}/${APK}`;
-const GITHUB_URL = `https://github.com/ccch1mneyyy/dsh-go/releases/download/v${VERSION}/${APK}`;
+const GITHUB_URL = `https://github.com/shifuf/dsh-Go/releases/download/v${VERSION}/${APK}`;
 const DL = 'https://dl.dshtui.com/';
 const DL_URL = `${DL}download/${VERSION}/${APK}`;
 
@@ -275,7 +275,7 @@ describe('public page (DOWNLOAD_ACCESS=public)', () => {
       expect(new URL(freshButton.url, ORIGIN).searchParams.get('v')).toBe(nextVersion);
       const download = await run(freshButton.url);
       expect(download.status).toBe(302);
-      expect(download.headers.get('Location')).toBe(`https://github.com/ccch1mneyyy/dsh-go/releases/download/v${nextVersion}/${nextName}`);
+      expect(download.headers.get('Location')).toBe(`https://github.com/shifuf/dsh-Go/releases/download/v${nextVersion}/${nextName}`);
       expect(downloads.points.map((p) => p.blobs.slice(1, 3))).toEqual([['github', nextVersion]]);
     }
   });

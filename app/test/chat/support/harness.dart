@@ -228,6 +228,16 @@ class FakeChatController extends ChatController {
   }
 
   @override
+  Future<bool> pauseForEngineSwitch() async {
+    if (state.loading || !state.controlReady || ref.read(activeConnectionProvider).value?.hasDsh != true) {
+      return false;
+    }
+    // The fixed snapshot has no follow stream to acknowledge a stop.
+    if (state.running) cancels++;
+    return true;
+  }
+
+  @override
   Future<void> respond(ApprovalRequest request, ApprovalDecision decision) async {
     responses.add((request, decision));
   }

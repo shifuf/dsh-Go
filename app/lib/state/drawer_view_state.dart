@@ -625,9 +625,7 @@ final drawerScopeProvider = Provider<DrawerScope?>((ref) {
     if (isExternalColdSession(s)) externalUnindexed.add(s.sessionId);
   }
   final members = workspace?.sessionIds.toSet();
-  final claimed = workspace == null
-      ? const <String>{}
-      : {for (final w in registry.workspaces) ...w.sessionIds};
+  final claimed = workspace == null ? const <String>{} : {for (final w in registry.workspaces) ...w.sessionIds};
   final archived = registryCurrent && registry.ready ? registry.archivedSessionIds.toSet() : const <String>{};
   final inScope = [
     for (final s in all)
@@ -870,13 +868,16 @@ List<DrawerBlock>? watchDrawerBlocks(WidgetRef ref, {DateTime? now}) {
   final scope = ref.watch(drawerScopeProvider);
   if (scope == null) return null;
   final view = ref.watch(drawerViewProvider);
+  final filter = ref.watch(drawerFilterProvider);
+  final needsPending = filter == DrawerFilter.pending && !scope.readOnly;
+  final needsUnread = filter == DrawerFilter.unread && !scope.readOnly;
   return drawerBlocks(
     sessions: scope.sessions,
     pinnedIds: ref.watch(workspacesProvider.select((s) => s.pinnedSessionIds)),
     view: view,
-    filter: ref.watch(drawerFilterProvider),
-    pending: scope.readOnly ? const {} : ref.watch(pendingInteractionsProvider),
-    unread: scope.readOnly ? const {} : ref.watch(unreadSessionIdsProvider),
+    filter: filter,
+    pending: needsPending ? ref.watch(pendingInteractionsProvider) : const {},
+    unread: needsUnread ? ref.watch(unreadSessionIdsProvider) : const {},
     createdAt: view.sort == DrawerSort.created ? ref.watch(sessionCreatedProvider) : const {},
     now: now ?? ref.watch(drawerClockProvider)(),
     scoped: scope.scoped,

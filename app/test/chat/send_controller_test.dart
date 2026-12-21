@@ -6,6 +6,9 @@ import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/state/unified_conversation_state.dart';
+import 'package:dsh_app/state/agent_backend_state.dart';
+import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -182,6 +185,71 @@ void main() {
   tearDown(() async {
     container.dispose();
     await client.events.close();
+  });
+
+  test('engine pause waits for idle and never reorders or starts queued prompts', () async {
+    client.events.add(const SessionStatusEvent('s1', true));
+    await settle();
+    var finished = false;
+    final pause = chat().pauseForEngineSwitch().then((ok) {
+      finished = true;
+      return ok;
+    });
+    await settle();
+    expect(client.calls, ['cancel']);
+    expect(finished, isFalse);
+    client.events.add(const SessionStatusEvent('s1', false));
+    expect(await pause, isTrue);
+    expect(client.queue, isEmpty);
+    expect(client.prompts, isEmpty);
+  });
+
+  test('engine pause failure leaves native transcript and prompt queue untouched', () async {
+    client.events.add(const SessionStatusEvent('s1', true));
+    await settle();
+    client.cancelError = const DshTransportException('lost stop');
+    expect(await chat().pauseForEngineSwitch(), isFalse);
+    expect(state().running, isTrue);
+    expect(state().error, isNotNull);
+    expect(client.queue, isEmpty);
+    expect(client.prompts, isEmpty);
+  });
+
+  test('DSH unknown delivery retry keeps request id and exact shared context payload', () async {
+    final store = container.read(unifiedConversationProvider.notifier);
+    await store.put(
+      const UnifiedConversation(
+        id: 'shared-dsh',
+      ).capture('claude', 'native-cl', [const AssistantChatItem(id: 'a1', text: 'inherited context', reasoning: '')]),
+    );
+    client.promptError = const DshTransportException('lost response');
+    expect(await chat().send('continue'), isFalse);
+    client.promptError = null;
+    expect(await chat().send('continue'), isTrue);
+    expect(client.prompts[1].requestId, client.prompts[0].requestId);
+    expect(client.calls[1], client.calls[0]);
+    expect(client.calls.first, contains('inherited context'));
+  });
+
+  test('DSH switches to an uncreated agent then returns to its native session without sending', () async {
+    container.read(currentSessionProvider.notifier).select('s1');
+    await settle();
+    final choice = container.read(agentBackendChoiceProvider.notifier);
+    await settle();
+    await choice.select('codex');
+    await settle();
+    final unified = container.read(unifiedConversationProvider).active!;
+    expect(container.read(agentBackendChoiceProvider), 'codex');
+    expect(unified.sessions['dsh']!.id, 's1');
+    expect(unified.sessions.containsKey('codex'), isFalse);
+    container.read(agentChatProvider);
+    await settle();
+    expect(container.read(agentChatProvider).sessionId, isNull);
+    await choice.select(null);
+    expect(container.read(agentBackendChoiceProvider), isNull);
+    expect(container.read(currentSessionProvider), 's1');
+    expect(container.read(unifiedConversationProvider).active!.id, unified.id);
+    expect(client.prompts, isEmpty);
   });
 
   Future<void> inTestClock(WidgetTester tester) async {

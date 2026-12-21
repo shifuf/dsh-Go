@@ -16,6 +16,8 @@ import 'read_list_cache.dart';
 import 'read_list_identity.dart';
 import 'reply_versions_state.dart';
 import 'settings_state.dart';
+import 'unified_conversation_state.dart';
+import 'agent_backend_state.dart' show activeAgentBackendProvider, agentBackendChoiceProvider;
 import 'workspaces_state.dart';
 
 /// Default working directory for sessions created on the phone.
@@ -1013,6 +1015,8 @@ final pendingSessionFolderProvider = NotifierProvider<PendingSessionFolderContro
 
 /// The session shown in the chat screen; null means "new chat".
 class CurrentSessionController extends Notifier<String?> {
+  bool _bindingCreated = false;
+  HostRef? _selectionHost;
   static const _key = 'last_session_id';
   static const _selectionKey = 'last_session_selection';
 
@@ -1028,6 +1032,7 @@ class CurrentSessionController extends Notifier<String?> {
 
   @override
   String? build() {
+    _selectionHost = ref.read(activeHostProvider);
     _restore();
     return null;
   }
@@ -1045,6 +1050,13 @@ class CurrentSessionController extends Notifier<String?> {
       await owner.read(activeHostProvider.notifier).ready;
       if (!owner.mounted || _touched || state != null) return;
       final host = owner.read(activeHostProvider);
+      await owner.read(unifiedConversationProvider.notifier).ready;
+      if (!owner.mounted || _touched || state != null) return;
+      final conversation = owner.read(unifiedConversationProvider).active;
+      if (conversation != null) {
+        state = conversation.sessions['dsh']?.id;
+        return;
+      }
       if (raw != null) {
         final saved = jsonDecode(raw);
         if (saved is! Map || saved['host'] != _hostKey(host)) return;
@@ -1065,10 +1077,81 @@ class CurrentSessionController extends Notifier<String?> {
     _selectionRevision++;
     _touched = true;
     final host = ref.read(activeHostProvider);
+    final hostChanged = _selectionHost != null && host != _selectionHost;
+    _selectionHost = host;
     ref.read(pendingSessionFolderProvider.notifier).select(null);
+    if (hostChanged) {
+      state = sessionId;
+      final revision = _selectionRevision;
+      final store = ref.read(unifiedConversationProvider.notifier);
+      unawaited(
+        store.ready.then((_) {
+          if (ref.mounted && revision == _selectionRevision && ref.read(activeHostProvider) == host) {
+            state = ref.read(unifiedConversationProvider).active?.sessions['dsh']?.id;
+          }
+        }),
+      );
+      return;
+    }
+    final container = ref.read(unifiedConversationProvider);
+    if (!container.switching && !_bindingCreated && ref.read(activeAgentBackendProvider) != null) {
+      final revision = _selectionRevision;
+      unawaited(_leaveAgentThenSelect(revision, host, sessionId));
+      return;
+    }
     state = sessionId;
+    if (!container.switching && !_bindingCreated) {
+      final store = ref.read(unifiedConversationProvider.notifier);
+      unawaited(
+        store
+            .activate('dsh', sessionId == null ? null : ConversationSession(sessionId), newChat: sessionId == null)
+            .catchError((Object error) {
+              if (ref.mounted) ref.read(unifiedConversationProvider.notifier).report(error);
+            }),
+      );
+    }
     if (sessionId != null) unawaited(ref.read(replyVersionsProvider.notifier).select(host, sessionId));
     unawaited(_persist(host, sessionId));
+  }
+
+  Future<void> _leaveAgentThenSelect(int revision, HostRef host, String? sessionId) async {
+    final previousSession = state;
+    state = sessionId;
+    final switched = await ref.read(agentBackendChoiceProvider.notifier).selectWithResult(null);
+    if (!ref.mounted ||
+        revision != _selectionRevision ||
+        ref.read(activeHostProvider) != host ||
+        ref.read(activeAgentBackendProvider) != null) {
+      return;
+    }
+    if (!switched) {
+      state = previousSession;
+      return;
+    }
+    // The selection was already published above, so finish the DSH binding
+    // without re-entering the agent-leave branch.
+    final container = ref.read(unifiedConversationProvider);
+    if (!container.switching && !_bindingCreated) {
+      final store = ref.read(unifiedConversationProvider.notifier);
+      unawaited(
+        store
+            .activate('dsh', sessionId == null ? null : ConversationSession(sessionId), newChat: sessionId == null)
+            .catchError((Object error) {
+              if (ref.mounted) ref.read(unifiedConversationProvider.notifier).report(error);
+            }),
+      );
+    }
+    if (sessionId != null) unawaited(ref.read(replyVersionsProvider.notifier).select(host, sessionId));
+    unawaited(_persist(host, sessionId));
+  }
+
+  void selectCreated(String sessionId) {
+    _bindingCreated = true;
+    try {
+      select(sessionId);
+    } finally {
+      _bindingCreated = false;
+    }
   }
 
   Future<void> _persist(HostRef host, String? sessionId) async {

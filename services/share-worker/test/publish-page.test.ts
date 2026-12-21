@@ -70,7 +70,7 @@ check() { printf '%s\n' "$*" >>"$TMP/checks"; }
       execFile('bash', ['-c', command], { timeout: 5000, killSignal: 'SIGKILL', env: {
         PATH: process.env.PATH, TMP: dir, MODE: 'public', ORIGIN: origin, VERSION: version, ARM64: name, APK_SHA: sha,
         CN_URL: `https://cn.example/${version}/${name}`, GLOBAL_URL: global,
-        GH_URL: `https://github.com/ccch1mneyyy/dsh-go/releases/download/v${version}/${name}`,
+        GH_URL: `https://github.com/shifuf/dsh-Go/releases/download/v${version}/${name}`,
       } }, (error, stdout, stderr) => done({ code: error ? (typeof error.code === 'number' ? error.code : null) : 0,
         signal: error?.signal ?? null, stdout, stderr }));
     });

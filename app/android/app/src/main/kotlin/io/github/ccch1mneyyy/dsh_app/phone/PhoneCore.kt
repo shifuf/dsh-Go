@@ -1790,6 +1790,8 @@ class PhoneCore(
                         selectedApp: AppEntry? = null, completion: PlanCallCompletion? = null,
                         exactOpenPackage: Boolean = false): Either<Out, PreparedCall> {
         if (!current(owner)) return Either.Left(stoppedOut(name))
+        if (name == PhoneToolCatalog.SHELL && env.preferBackground())
+            return Either.Left(Out(VIRTUAL_ONLY, error = true, decision = "refused:main"))
         if (name == PhoneToolCatalog.RUN || name in LITERAL_TOOLS && a.provided(literalParameter(name))) {
             val plan = try { parseRuntimePlan(name, a, owner, completion) } catch (e: PlanParseException) {
                 return Either.Left(Out(e.message ?: "计划参数不正确。", error = true, decision = "refused:arguments")) // l10n:keep
@@ -1813,8 +1815,7 @@ class PhoneCore(
             is Either.Right -> route.value
         }
         // A background open briefly leases MAIN for the foreground-package check only.
-        if (screens == listOf(PhoneScreen.MAIN) && name != PhoneToolCatalog.ANDROID_SHELL &&
-            name != PhoneToolCatalog.HANDOFF && env.preferBackground()) {
+        if (screens == listOf(PhoneScreen.MAIN) && name != PhoneToolCatalog.HANDOFF && env.preferBackground()) {
             return Either.Left(Out(VIRTUAL_ONLY, error = true, decision = "refused:main"))
         }
         var launch: SystemLaunch? = null

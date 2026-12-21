@@ -1,10 +1,12 @@
 import 'dart:collection';
+import 'dart:math' as math;
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../state/artifacts.dart';
 import '../../state/chat_state.dart';
+import '../../state/unified_conversation.dart';
 import 'chat_rows.dart';
 import 'tool_view.dart' show ToolCardPlacement;
 
@@ -77,6 +79,27 @@ class ChatRowsCache {
     return _rows;
   }
 
+  /// The durable prefix of a live snapshot, including any frozen history.
+  /// With [previous], return its length only if the two prefixes are shared.
+  static int? livePrefixLength(List<ChatItem> items, {List<ChatItem>? previous}) {
+    final native = items is ConversationDisplayItems ? items.native : items;
+    if (native is! LiveChatItems) return null;
+    var length = native.durableLength;
+    if (items is ConversationDisplayItems) {
+      if (previous != null) {
+        if (previous is! ConversationDisplayItems ||
+            !identical(previous.prefix, items.prefix) ||
+            previous.skipped != items.skipped) {
+          return null;
+        }
+        previous = previous.native;
+      }
+      length = items.prefix.length + math.max(0, length - items.skipped);
+    }
+    if (previous != null && (previous is! LiveChatItems || !native.sharesDurablePrefix(previous))) return null;
+    return length;
+  }
+
   List<ChatRow>? _reuseTail(List<ChatItem> previous, List<ChatItem> items, {required bool running}) {
     if (identical(previous, items)) {
       // A cached live projection is the same unchanged draft the value check
@@ -85,10 +108,9 @@ class ChatRowsCache {
       return _rows;
     }
     if (previous.length != items.length) return null;
-    var start = 0;
-    if (previous is LiveChatItems && items is LiveChatItems && previous.sharesDurablePrefix(items)) {
-      start = previous.durableLength;
-    } else {
+    final shared = livePrefixLength(items, previous: previous);
+    var start = shared ?? 0;
+    if (shared == null) {
       // The transcript reuses durable ChatItems across deltas and makes the
       // streaming draft's items (no seq yet, at the end) anew when they change.
       // Check every item: a matching last key alone cannot detect a history edit.
@@ -183,7 +205,10 @@ class ChatRowsCache {
 
   static List<ChatRow> _patchRow(List<ChatRow> rows, int index, ChatRow replacement) => switch (rows) {
     final _SinglePatchedRows single when single._index == index => _SinglePatchedRows(single._base, index, replacement),
-    final _SinglePatchedRows single => _MultiPatchedRows(single._base, {single._index: single._row, index: replacement}),
+    final _SinglePatchedRows single => _MultiPatchedRows(single._base, {
+      single._index: single._row,
+      index: replacement,
+    }),
     final _MultiPatchedRows multi => _MultiPatchedRows(multi._base, {...multi._patches, index: replacement}),
     _ => _SinglePatchedRows(rows, index, replacement),
   };

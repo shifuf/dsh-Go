@@ -73,7 +73,7 @@ class SystemActions(private val app: Context) : SystemApi {
     override fun apps(): List<AppEntry> {
         appsCache?.let { (at, list) -> if (System.currentTimeMillis() - at < 30_000) return list }
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val list = pm.queryIntentActivities(launcher, 0)
+        val list = (pm.queryIntentActivities(launcher, 0) + SystemAppLaunches.mainActivities(pm))
             .mapNotNull { ri ->
                 val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
                 AppEntry(ri.loadLabel(pm).toString().trim().orEmpty().ifEmpty { pkg },
@@ -132,18 +132,7 @@ class SystemActions(private val app: Context) : SystemApi {
             }
     }
 
-    private fun handler(info: ActivityInfo?): SystemHandler? {
-        if (info == null || !info.exported) return null
-        val application = info.applicationInfo ?: return null
-        val pkg = info.packageName ?: return null
-        val component = info.name ?: return null
-        if (!application.enabled || application.packageName != pkg) return null
-        val enabled = SystemHandlers.componentEnabled(info.enabled) {
-            pm.getComponentEnabledSetting(ComponentName(pkg, component))
-        }
-        if (!enabled) return null
-        return SystemHandler(pkg, component, application.uid)
-    }
+    private fun handler(info: ActivityInfo?): SystemHandler? = SystemAppLaunches.handler(pm, info)
 
     private fun candidates(intent: Intent, flags: Int): List<SystemHandler>? {
         val out = ArrayList<SystemHandler>()
@@ -187,7 +176,7 @@ class SystemActions(private val app: Context) : SystemApi {
         "systemIntentUnavailable: " + AppStrings.get(app, R.string.phone_system_intent_unavailable))
 
     override fun prepareLaunch(app: AppEntry): Either<String, SystemLaunch> = try {
-        val intent = pm.getLaunchIntentForPackage(app.packageName)
+        val intent = SystemAppLaunches.intent(pm, app.packageName)
         if (intent == null) prepareFailed() else {
             // Launcher Intents need not match CATEGORY_DEFAULT. Keep the PM's exact launcher.
             intent.setPackage(app.packageName)

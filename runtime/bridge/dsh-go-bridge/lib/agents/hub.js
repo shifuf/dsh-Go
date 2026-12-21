@@ -61,6 +61,7 @@ import { FileUploads } from './file-upload.js';
 import { readInstructionFile, writeInstructionFile } from './instruction-files.js';
 import { newId } from '../hive/feed.js';
 import { Node } from '../hive/node.js';
+import { clearQueueGate, loadQueueGate, saveQueueGate } from './queue-gate.js';
 
 export { AgentError };
 
@@ -1394,6 +1395,7 @@ export class AgentHub {
       staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(), asks: new Asks(() => this.#peers?.asking()),
       instructionFiles: new Map(), dshModels, phoneSessionId: leases.find(lease => lease.phoneSessionId)?.phoneSessionId,
       queue: [], // ACP only: inputs waiting for the turn to end, oldest first ({input, staged, sent})
+      queuePaused: false, queuePersistence: Promise.resolve(), pauseOperation: undefined, pauseEnds: new Map(),
       model: null, title: null,
       desiredMode: undefined, autoApprove: false, syntheticBypass: false, autoApprovedIds: new Set(), pendingPermissions: new Map(), modeEvents: 0,
       instanceId: randomUUID(), turnToken: 0, activeTurn: null, openTurns: new Map(), cancellation: undefined,
@@ -1427,6 +1429,11 @@ export class AgentHub {
     this.#live.set(key, live);
     this.#closedLogs.delete(key);
     this.#mcpKeys.set(key, mcpKey);
+    try { await this.#restoreQueue(live); }
+    catch (error) {
+      this.#live.delete(key); live.unsubscribe?.(); this.#end(live, 'restore-failed');
+      await this.#retire(live, true, { preserveQueue: true }); throw error;
+    }
     for (const batch of buffered) {
       const fresh = batch.filter(event => event.seq === undefined || event.seq > watermark);
       if (fresh.length) this.#receive(live, fresh);
@@ -1500,6 +1507,7 @@ export class AgentHub {
       ...Object.fromEntries(Object.entries(METHODS).map(([flag, [name, method]]) => [flag, typeof capabilities[name]?.[method] === 'function'])),
       // Input sent while a turn runs waits for it: Claude and Codex queue it themselves, ACP in this hub.
       queues: true,
+      queuePause: kindOf(live.backendId) === 'acp',
       images: imageLimits(capabilities.images?.limits),
       models: capabilities.models === undefined ? null : {
         current: capabilities.models.current().model,
@@ -1593,11 +1601,19 @@ export class AgentHub {
     }
     if (this.#live.get(live.key) !== live) return refuse('this session is no longer running on the host', staged);
     if (live.cancellation) return refuse('a cancellation is still unsettled for this session', staged);
-    if (kindOf(live.backendId) === 'acp' && (placement === 'followup' || placement === 'steer')) {
-      if (live.queue.length > 0 || live.session.status !== 'idle') {
+    if (kindOf(live.backendId) === 'acp' && (live.queuePaused || placement === 'followup' || placement === 'steer')) {
+      if (live.queuePaused || live.queue.length > 0 || live.session.status !== 'idle') {
         if (live.queue.length >= MAX_QUEUED) return refuse('too many messages are already waiting for this turn', staged);
         live.claiming = false;
-        live.queue.push({ input, staged, sent: false });
+        const queued = { input, staged, sent: false };
+        live.queue.push(queued);
+        try { await this.#persistQueue(live); }
+        catch (error) {
+          const index = live.queue.indexOf(queued);
+          if (index >= 0) live.queue.splice(index, 1);
+          await staged?.release();
+          return { accepted: false, dropped: true, reason: `queue state could not be saved: ${error?.message ?? error}` };
+        }
         this.#publish(live, [this.#pending(live)]);
         return { accepted: true };
       }
@@ -1641,8 +1657,9 @@ export class AgentHub {
   /** Once the session is idle and no cancellation is unsettled, the oldest waiting input runs as a turn. */
   #drain(live) {
     const next = live.queue[0];
-    if (next === undefined || next.sent || live.cancellation || live.session.status !== 'idle' || this.#live.get(live.key) !== live) return;
+    if (next === undefined || next.sent || live.queuePaused || live.cancellation || live.session.status !== 'idle' || this.#live.get(live.key) !== live) return;
     next.sent = true;
+    next.savingClaim = true;
     const id = next.input.clientMessageId;
     // It stays queued until its user.message is published (#receive claims it).
     const leave = change => {
@@ -1653,18 +1670,19 @@ export class AgentHub {
     };
     // Like the native queues: a refusal proves it never ran, so the client keeps
     // it (dropped); an unknown delivery is not held for sending again (discarded).
-    this.#send(live, next.input, next.staged, 'turn').then(
-      result => {
-        if (!result.accepted) {
-          leave({ dropped: [id] });
-          this.#peers?.dropped(live.key, id, result.reason ?? 'it was refused');
-        }
-      },
-      error => {
-        leave({ discarded: [id] });
-        this.#peers?.dropped(live.key, id, error?.message ?? 'the queued message could not be delivered');
-      },
-    ).finally(() => this.#drain(live));
+    void this.#persistQueue(live).then(async () => {
+      if (this.#live.get(live.key) !== live) return;
+      next.savingClaim = false;
+      const result = await this.#send(live, next.input, next.staged, 'turn');
+      if (!result.accepted) {
+        leave({ dropped: [id] });
+        this.#peers?.dropped(live.key, id, result.reason ?? 'it was refused');
+      }
+    }).catch(error => {
+      if (!live.queue.includes(next)) return;
+      leave({ discarded: [id] });
+      this.#peers?.dropped(live.key, id, error?.message ?? 'the queued message could not be delivered');
+    }).finally(() => this.#drain(live));
   }
 
   /** An interrupt drops the queue with the turn (Codex does the same); one already sent is the backend's now. */
@@ -1676,6 +1694,7 @@ export class AgentHub {
     for (const { staged } of discarded) staged?.release().catch(() => {});
     const ids = discarded.map(({ input }) => input.clientMessageId);
     this.#publish(live, [this.#pending(live, { discarded: ids })]);
+    void this.#persistQueue(live);
     for (const id of ids) this.#peers?.dropped(live.key, id, 'interrupted before delivery');
   }
 
@@ -1687,6 +1706,53 @@ export class AgentHub {
 
   submission(key, clientMessageId) {
     return this.#require(key).submissions.get(clientMessageId)?.receipt ?? null;
+  }
+
+  async pauseQueue(key) {
+    const live = this.#require(key);
+    if (kindOf(live.backendId) !== 'acp') throw new AgentError('queue-pause-unsupported', 'this backend owns its queue and cannot pause it');
+    if (live.pauseOperation) return live.pauseOperation;
+    if (live.queuePaused) return Promise.resolve({ state: 'paused', persisted: true, queued: live.queue.filter(item => !item.sent).map(item => item.input.clientMessageId) });
+    if (live.claiming || live.queue.some(item => item.sent)) throw new AgentError('queue-pause-unsupported', 'an ACP input is already being delivered');
+    live.queuePaused = true;
+    live.pauseOperation = (async () => {
+      const target = live.activeTurn && { instanceId: live.instanceId, turnToken: live.activeTurn.turnToken };
+      try {
+        if (target) {
+          const ended = this.#waitForTurnEnd(live, target);
+          const receipt = await this.cancel(key, 'user', target);
+          if (receipt.outcome !== 'confirmed' && !(receipt.outcome === 'skipped' && !this.#hasTurn(live, target))) {
+            throw new AgentError('queue-pause-unconfirmed', 'the running turn was not confirmed stopped');
+          }
+          await ended;
+        }
+        await this.#persistQueue(live);
+        const result = { state: 'paused', persisted: true, queued: live.queue.filter(item => !item.sent).map(item => item.input.clientMessageId) };
+        this.#publish(live, [{ type: 'queue.pause', ...result, time: Date.now() }]);
+        return result;
+      } catch (error) {
+        if (target) this.#cancelTurnEndWait(live, target);
+        live.queuePaused = false;
+        await this.#persistQueue(live).catch(() => {});
+        this.#drain(live);
+        throw error;
+      } finally { live.pauseOperation = undefined; }
+    })();
+    return live.pauseOperation;
+  }
+
+  async resumeQueue(key) {
+    const live = this.#require(key);
+    if (kindOf(live.backendId) !== 'acp') throw new AgentError('queue-pause-unsupported', 'this backend owns its queue and cannot pause it');
+    if (live.pauseOperation) throw new AgentError('queue-pause-pending', 'queue pause is still being confirmed');
+    if (!live.queuePaused) return { state: 'resumed', persisted: false, queued: live.queue.filter(item => !item.sent).map(item => item.input.clientMessageId) };
+    live.queuePaused = false;
+    try { await this.#persistQueue(live); }
+    catch (error) { live.queuePaused = true; throw new AgentError('queue-state-unavailable', `queue state could not be saved: ${error?.message ?? error}`); }
+    const result = { state: 'resumed', persisted: true, queued: live.queue.filter(item => !item.sent).map(item => item.input.clientMessageId) };
+    this.#publish(live, [{ type: 'queue.resume', ...result, time: Date.now() }]);
+    this.#drain(live);
+    return result;
   }
 
   cancel(key, cause = 'user', target) {
@@ -1718,7 +1784,7 @@ export class AgentHub {
         { outcome: 'unknown', error: { code: 'cancel-result-unknown', message: 'the backend did not return a cancellation receipt' } }));
       // A user stop keeps what waits in the hub's queue: it runs next, as Claude and Codex run theirs.
       const waiting = live.queue.filter(item => !item.sent).map(({ input }) => input.clientMessageId);
-      return this.#finishCancel(live, record, waiting.length === 0 ? receipt : { ...receipt, stillQueued: [...(receipt.stillQueued ?? []), ...waiting] });
+      return this.#finishCancel(live, record, waiting.length === 0 ? receipt : { ...receipt, stillQueued: [...new Set([...(receipt.stillQueued ?? []), ...waiting])] });
     });
     live.cancellation = record;
     live.stoppedTurn = record.turn;
@@ -1957,13 +2023,13 @@ export class AgentHub {
     return result;
   }
 
-  async close(key, { park = false } = {}) {
+  async close(key, { park = false, preserveQueue = false } = {}) {
     const live = this.#live.get(key);
     if (live === undefined) return;
+    live.unsubscribe?.();
     this.#live.delete(key);
     this.#prunePinnedGatewayRoute(live.backendId);
-    live.unsubscribe?.();
-    const closing = this.#retire(live, true);
+    const closing = this.#retire(live, true, { preserveQueue });
     this.#end(live, 'closed', { park });
     await closing;
     this.#notifySlot();
@@ -1997,7 +2063,7 @@ export class AgentHub {
           new Promise(resolve => { probeTimer = setTimeout(resolve, 5_000); probeTimer.unref?.(); }),
         ]).finally(() => clearTimeout(probeTimer))
       : undefined;
-    await Promise.all([this.#opening, this.#channelOps, this.#settings.pending, this.#cliPaths.pending, this.#sessionModes.pending, this.#peerDefaults?.pending, probeGrace, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
+    await Promise.all([this.#opening, this.#channelOps, this.#settings.pending, this.#cliPaths.pending, this.#sessionModes.pending, this.#peerDefaults?.pending, probeGrace, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key, { preserveQueue: true }))]);
     await Promise.all(this.#closing);
     await this.#gateway?.close().catch(() => {});
     await this.#peerServer?.close();
@@ -2020,6 +2086,7 @@ export class AgentHub {
       cost: live.cost.snapshot(),
       cwd: live.session.cwd,
       status: live.session.status,
+      ...(kindOf(live.backendId) === 'acp' ? { queuePaused: live.queuePaused, queued: live.queue.filter(item => !item.sent).map(item => item.input.clientMessageId) } : {}),
       model: live.model,
       title: live.title,
       ...(live.syntheticBypass ? { syntheticBypass: true } : {}),
@@ -2046,6 +2113,7 @@ export class AgentHub {
     if (sent !== undefined && batch.some(event => event.type === 'user.message' && event.id === sent)) {
       // Claimed as its user row appears, as Claude claims an input when it starts.
       live.queue.shift();
+      void this.#persistQueue(live);
       batch = batch.flatMap(event => (event.type === 'user.message' && event.id === sent ? [this.#pending(live, { claimed: [sent] }), event] : [event]));
     }
     if (disposed && live.queue.length > 0) {
@@ -2216,11 +2284,25 @@ export class AgentHub {
   }
 
   /** A session leaving #live keeps its process slot until its backend and staged images are gone. */
-  #retire(live, disposeBackend) {
+  #retire(live, disposeBackend, { preserveQueue = false } = {}) {
     const closing = (async () => {
       const leasesClosed = live.endLeases();
       if (disposeBackend) await this.#disposeSession(live.key, live.session);
       await leasesClosed;
+      // Register the closing slot and detach observers before waiting for disk I/O.
+      if (kindOf(live.backendId) === 'acp') {
+        await live.queuePersistence;
+        try {
+          if (!preserveQueue) await clearQueueGate(this.#dataRoot, live.key);
+          else if (live.queue[0]?.savingClaim) {
+            // Shutdown overtook the disk claim before the backend received this input.
+            live.queue[0].sent = false;
+            await this.#persistQueue(live);
+          }
+        } catch (error) {
+          this.#logger?.warn?.('agents: queue cleanup failed (' + error.code + ')');
+        }
+      }
       await live.staged.dispose().catch(error => {
         this.#logger?.warn?.(`agents: image cleanup failed (${error?.code ?? error})`);
         this.#uncleaned.add(live.staged);
@@ -2468,6 +2550,8 @@ export class AgentHub {
         // An ambiguous number stays open: no later end can say which start it closes.
         if (ended && !ended.ambiguous) {
           live.openTurns.delete(event.turn);
+          const waiter = live.pauseEnds.get(ended.turnToken);
+          if (waiter) { live.pauseEnds.delete(ended.turnToken); waiter.resolve(); }
           if (live.activeTurn?.turnToken === ended.turnToken) live.activeTurn = null;
           const cancellation = live.cancellation;
           if (cancellation?.target.turnToken === ended.turnToken && !cancellation.turnState?.ambiguous) {
@@ -2497,6 +2581,50 @@ export class AgentHub {
 
   #notifyLeases(live, method, ...args) {
     for (const lease of live.leases ?? []) this.#notifyLease(lease, method, live.key, ...args);
+  }
+
+  #hasTurn(live, target) { return [...live.openTurns.values()].some(turn => turn.turnToken === target.turnToken); }
+
+  #waitForTurnEnd(live, target) {
+    if (!this.#hasTurn(live, target)) return Promise.resolve();
+    const previous = live.pauseEnds.get(target.turnToken);
+    if (previous) return previous.promise;
+    let timer;
+    let resolve; let reject;
+    const promise = new Promise((ok, no) => { resolve = ok; reject = no; });
+    timer = setTimeout(() => { live.pauseEnds.delete(target.turnToken); reject(new AgentError('queue-pause-unconfirmed', 'the stopped turn did not end')); }, 10_000);
+    live.pauseEnds.set(target.turnToken, { promise, resolve: () => { clearTimeout(timer); resolve(); }, cancel: () => { clearTimeout(timer); live.pauseEnds.delete(target.turnToken); resolve(); } });
+    return promise;
+  }
+
+  #cancelTurnEndWait(live, target) { live.pauseEnds.get(target.turnToken)?.cancel(); }
+
+  #persistQueue(live) {
+    const operation = live.queuePersistence.then(async () => {
+      const items = live.queue.map(({ input, sent }) => ({ input, placement: 'followup', sent: Boolean(sent) }));
+      if (!items.some(item => !item.sent) && !live.queuePaused) return clearQueueGate(this.#dataRoot, live.key);
+      await saveQueueGate(this.#dataRoot, live.key, { v: 1, key: live.key, backendId: live.backendId, paused: live.queuePaused, items });
+    });
+    live.queuePersistence = operation.catch(() => {});
+    return operation;
+  }
+
+  async #restoreQueue(live) {
+    if (kindOf(live.backendId) !== 'acp') return;
+    const saved = await loadQueueGate(this.#dataRoot, live.key);
+    if (!saved) return;
+    live.queuePaused = saved.paused === true;
+    for (const item of saved.items ?? []) {
+      const input = item.input;
+      if (item.sent === true) continue;
+      const images = input.images === undefined ? [] : decodeImages(input.images, live.session.capabilities.images?.limits);
+      const staged = images.length === 0 ? undefined : await live.staged.stage(images);
+      live.queue.push({ input, staged, sent: false });
+    }
+    if (live.queue.length > 0) {
+      this.#publish(live, [this.#pending(live)]);
+      this.#drain(live);
+    }
   }
 
   #targets(live, target) {

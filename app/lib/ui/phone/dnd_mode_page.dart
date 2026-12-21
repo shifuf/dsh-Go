@@ -773,6 +773,7 @@ class _ConnectDialogState extends State<_ConnectDialog> {
     final port = int.tryParse(_port.text.trim());
     final valid = port != null && port >= 1 && port <= 65535;
     return AlertDialog(
+      scrollable: true,
       title: Text(l10n.phoneDndManualConnect),
       content: Column(
         mainAxisSize: MainAxisSize.min,
@@ -815,6 +816,7 @@ class _PairDialogState extends State<_PairDialog> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return AlertDialog(
+      scrollable: true,
       title: Text(l10n.phoneDndEnterCodeTitle),
       content: Column(
         mainAxisSize: MainAxisSize.min,

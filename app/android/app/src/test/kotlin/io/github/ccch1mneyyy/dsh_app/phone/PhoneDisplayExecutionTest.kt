@@ -28,7 +28,7 @@ class PhoneDisplayExecutionTest {
         override fun open(target: PhoneAppIdentity): ActionResult = error("unused")
     }
 
-    private fun core(task: PhoneTasks, preferBackground: Boolean = false): PhoneCore {
+    private fun core(task: PhoneTasks, preferBackground: Boolean = false, onShellMode: () -> Unit = {}): PhoneCore {
         val env = object : PhoneEnv {
             override fun enabled() = true
             override fun policies() = PhonePolicies()
@@ -48,6 +48,7 @@ class PhoneDisplayExecutionTest {
             override fun preferBackground() = preferBackground
             override fun backgroundUnavailable() = "unused"
             override fun system(): SystemApi = error("unused")
+            override fun shellMode(): ShellMode { onShellMode(); return ShellMode.ORIGINAL }
             override fun zone() = ZoneId.of("UTC")
             override fun notifyFix(kind: String) {}
         }
@@ -77,6 +78,8 @@ class PhoneDisplayExecutionTest {
         assertTrue(core.prepareCall("open", mapOf("app" to "fixture", "background" to false), owner) is Either.Left)
         assertTrue(core.prepareCall("key", mapOf("key" to "back", "screen" to "s1"), owner) is Either.Left)
         assertTrue(core.prepareCall("intent", mapOf("kind" to "settings"), owner) is Either.Left)
+        assertTrue(core.prepareCall(PhoneToolCatalog.ANDROID_SHELL, mapOf("command" to "am start test"), owner) is Either.Left)
+        assertTrue(core.prepareCall(PhoneToolCatalog.SHELL, mapOf("command" to "am start test"), owner) is Either.Left)
         assertTrue(core.call("screen", mapOf("background" to false)).isError)
         assertEquals(0, reads)
         assertTrue(core.prepareCall("open", mapOf("url" to "https://example.org"), owner) is Either.Left)
@@ -90,6 +93,15 @@ class PhoneDisplayExecutionTest {
         assertTrue(a.isActive); assertTrue(b.isActive)
         assertFalse(queued[0]()); assertTrue(queued[1]())
         assertSame(b, selection.view()!!.task)
+    }
+
+    @Test fun dndRejectsShellBeforeRootRunner() {
+        val task = PhoneTasks()
+        var rootRunnerReached = false
+        val core = core(task, preferBackground = true) { rootRunnerReached = true }
+
+        assertTrue(core.call(PhoneToolCatalog.SHELL, mapOf("command" to "true")).isError)
+        assertFalse(rootRunnerReached)
     }
 
     @Test fun abandonedBodyCannotCaptureNewASerialAtFirstSay() {

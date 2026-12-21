@@ -145,41 +145,39 @@ class _AgentLanePageState extends ConsumerState<AgentLanePage> {
           ),
         ),
         if (saved != null)
-          SliverToBoxAdapter(
-            child: AgentChatList(
-              items: saved.items,
-              turns: saved.turns,
-              running: false,
-              transcript: saved,
-              readOnly: true,
-              scrollable: false,
-              onOpenSubagent: openLane,
-              topPadding: 8,
-              bottomPadding: items.isEmpty ? 24 : 0,
-            ),
-          ),
-        SliverToBoxAdapter(
-          child: AgentChatList(
-            items: [
-              if (saved == null && prompt != null && prompt.trim().isNotEmpty)
-                UserChatItem(
-                  seq: -1,
-                  time: DateTime.fromMillisecondsSinceEpoch(0),
-                  text: prompt,
-                  images: const [],
-                  files: const [],
-                ),
-              ...items,
-            ],
-            turns: lane?.transcript.turns ?? const [],
-            running: running,
-            transcript: lane?.transcript,
+          AgentChatList(
+            items: saved.items,
+            turns: saved.turns,
+            running: false,
+            transcript: saved,
             readOnly: true,
             scrollable: false,
+            asSliver: true,
             onOpenSubagent: openLane,
             topPadding: 8,
-            bottomPadding: 24,
+            bottomPadding: items.isEmpty ? 24 : 0,
           ),
+        AgentChatList(
+          items: [
+            if (saved == null && prompt != null && prompt.trim().isNotEmpty)
+              UserChatItem(
+                seq: -1,
+                time: DateTime.fromMillisecondsSinceEpoch(0),
+                text: prompt,
+                images: const [],
+                files: const [],
+              ),
+            ...items,
+          ],
+          turns: lane?.transcript.turns ?? const [],
+          running: running,
+          transcript: lane?.transcript,
+          readOnly: true,
+          scrollable: false,
+          asSliver: true,
+          onOpenSubagent: openLane,
+          topPadding: 8,
+          bottomPadding: 24,
         ),
       ],
     );

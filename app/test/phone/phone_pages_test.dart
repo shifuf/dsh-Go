@@ -24,6 +24,23 @@ ButtonStyleButton button(WidgetTester tester, String label) => tester.widget<But
   find.ancestor(of: find.text(label), matching: find.bySubtype<ButtonStyleButton>()).first,
 );
 
+Future<void> _submitWithKeyboard(WidgetTester tester, Finder submit) async {
+  final size = tester.view.physicalSize;
+  tester.view.physicalSize = const Size(360 * 2, 600 * 2);
+  tester.view.viewInsets = const FakeViewPadding(bottom: 300 * 2);
+  await tester.pumpAndSettle();
+  expect(tester.takeException(), isNull);
+  final port = find.byType(TextField).last;
+  await tester.ensureVisible(port);
+  await tester.pumpAndSettle();
+  expect(port.hitTestable(), findsOneWidget);
+  expect(tester.getBottomRight(submit).dy, lessThanOrEqualTo(600 - 300));
+  await tester.tap(submit);
+  tester.view.resetViewInsets();
+  tester.view.physicalSize = size;
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
@@ -232,8 +249,7 @@ void main() {
       await tester.enterText(fields.at(0), '482913');
       await tester.enterText(fields.at(1), '37123');
       await tester.pump();
-      await tester.tap(find.text('配对'));
-      await tester.pumpAndSettle();
+      await _submitWithKeyboard(tester, find.text('配对'));
       expect(h.native!.callsOf('adbPair').single.arguments, {'code': '482913', 'port': 37123});
 
       h.native!.push(phoneStatus(wirelessDebugging: true, paired: true));
@@ -270,8 +286,7 @@ void main() {
       }
       await tester.enterText(find.byKey(const ValueKey('adb-connect-port')), '45269');
       await tester.pump();
-      await tester.tap(connect);
-      await tester.pumpAndSettle();
+      await _submitWithKeyboard(tester, connect);
       expect(h.native!.callsOf('adbConnect').single.arguments, {'port': 45269});
       expect(h.native!.callsOf('setBackgroundMode'), isEmpty);
     });

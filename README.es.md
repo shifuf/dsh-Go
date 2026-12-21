@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ccch1mneyyy/dsh-go/releases/latest"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8%2B-4B67B4?style=flat-square&logo=android&logoColor=white&labelColor=2B3245"></a>
+  <a href="https://github.com/shifuf/dsh-Go/releases/latest"><img alt="Android 8+" src="https://img.shields.io/badge/Android-8%2B-4B67B4?style=flat-square&logo=android&logoColor=white&labelColor=2B3245"></a>
   <a href="app/ios/README.md"><img alt="iOS 15+" src="https://img.shields.io/badge/iOS-15%2B-4B67B4?style=flat-square&logo=apple&logoColor=white&labelColor=2B3245"></a>
   <a href="app/ohos/README.md"><img alt="HarmonyOS 7+" src="https://img.shields.io/badge/HarmonyOS-7%2B-4B67B4?style=flat-square&labelColor=2B3245"></a>
   <a href="docs/design/desktop.md"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-4B67B4?style=flat-square&logo=windows&logoColor=white&labelColor=2B3245"></a>
@@ -29,7 +29,7 @@
 
 <a id="download"></a>
 <p align="center">
-  <a href="https://github.com/ccch1mneyyy/dsh-go/releases/latest"><img alt="Descargar desde GitHub Releases" src="https://img.shields.io/badge/GitHub%20Releases-Download-4B67B4?style=for-the-badge&logo=github&logoColor=white&labelColor=2B3245"></a>&emsp;<a href="https://go.chimneys.ai/download"><img alt="Descargar desde go.chimneys.ai" src="https://img.shields.io/badge/go.chimneys.ai-Download%20page-4B67B4?style=for-the-badge&labelColor=2B3245"></a>&emsp;<a href="https://github.com/ccch1mneyyy/dsh-go/stargazers"><img alt="Estrellas en GitHub" src="https://img.shields.io/github/stars/ccch1mneyyy/dsh-go?style=for-the-badge&logo=github&label=Star&color=4B67B4&labelColor=2B3245"></a>
+  <a href="https://github.com/shifuf/dsh-Go/releases/latest"><img alt="Descargar desde GitHub Releases" src="https://img.shields.io/badge/GitHub%20Releases-Download-4B67B4?style=for-the-badge&logo=github&logoColor=white&labelColor=2B3245"></a>&emsp;<a href="https://go.chimneys.ai/download"><img alt="Descargar desde go.chimneys.ai" src="https://img.shields.io/badge/go.chimneys.ai-Download%20page-4B67B4?style=for-the-badge&labelColor=2B3245"></a>&emsp;<a href="https://github.com/shifuf/dsh-Go/stargazers"><img alt="Estrellas en GitHub" src="https://img.shields.io/github/stars/shifuf/dsh-Go?style=for-the-badge&logo=github&label=Star&color=4B67B4&labelColor=2B3245"></a>
 </p>
 
 <p align="center">
@@ -116,7 +116,7 @@
 
 ## Instalación
 
-- **Android (8.0+):** descarga el APK `arm64` en [GitHub Releases](https://github.com/ccch1mneyyy/dsh-go/releases/latest) o [go.chimneys.ai](https://go.chimneys.ai/download) (actualización integrada).
+- **Android (8.0+):** descarga el APK `arm64` en [GitHub Releases](https://github.com/shifuf/dsh-Go/releases/latest) o [go.chimneys.ai](https://go.chimneys.ai/download) (actualización integrada).
 - **iOS (15.0+):** descarga `*-ios-unsigned.ipa` y fírmalo por tu cuenta, o compila siguiendo [app/ios/README.md](app/ios/README.md).
 - **HarmonyOS (7.0 / API 26+):** descarga `*-ohos-unsigned.hap` e instálalo manualmente ([guía inicial](docs/design/harmonyos/first-device.md) · [app/ohos/README.md](app/ohos/README.md)).
 - **Windows (x64):** descomprime `dsh-go-windows-x64-*.zip` y ejecútalo (trae Node 22 y el runtime de VC++; escanea el QR desde el móvil para emparejar en red local).
@@ -130,7 +130,7 @@ Al abrirla por primera vez puedes elegir **Este teléfono**, **Host remoto** o *
 - **Android** (Linux x86_64; requisitos en [CONTRIBUTING.en.md](CONTRIBUTING.en.md)):
 
 ```bash
-git clone https://github.com/ccch1mneyyy/dsh-go.git && cd dsh-go
+git clone https://github.com/shifuf/dsh-Go.git && cd dsh-go
 bash tooling/setup-toolchain.sh && source tooling/env.sh
 bash runtime/build-runtime.sh arm64-v8a
 bash tooling/build-apk.sh -f arm64 --no-companion
@@ -159,7 +159,7 @@ Las respuestas de la IA y las herramientas pueden equivocarse o ser engañadas p
 
 ## Comunidad y contribuciones
 
-Por ahora no se aceptan Pull Requests externos; puedes reportar errores o proponer ideas en [Issues](https://github.com/ccch1mneyyy/dsh-go/issues) ([CONTRIBUTING.en.md](CONTRIBUTING.en.md)). Para crear plugins consulta las [guías](docs/plugins/en/README.md) y el [SDK](sdk/plugin-kit/README.en.md). Los fallos de seguridad se reportan en privado vía [SECURITY.en.md](SECURITY.en.md).
+Por ahora no se aceptan Pull Requests externos; puedes reportar errores o proponer ideas en [Issues](https://github.com/shifuf/dsh-Go/issues) ([CONTRIBUTING.en.md](CONTRIBUTING.en.md)). Para crear plugins consulta las [guías](docs/plugins/en/README.md) y el [SDK](sdk/plugin-kit/README.en.md). Los fallos de seguridad se reportan en privado vía [SECURITY.en.md](SECURITY.en.md).
 
 <a id="community"></a>
 
@@ -174,7 +174,7 @@ Por ahora no se aceptan Pull Requests externos; puedes reportar errores o propon
 
 - **Código:** núcleo bajo [AGPL-3.0](LICENSE); `sdk/` y `examples/` bajo **MIT**. Avisos de terceros en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Marca y recursos:** el nombre DSH Go, el logotipo y las mascotas (Deepy y la chica ballena) no están cubiertos por AGPL-3.0; usa tu propio nombre y recursos al publicar versiones modificadas ([ASSETS.md](ASSETS.md)).
-- **Derivados:** puedes hacer fork para aprender o alojarlo por tu cuenta. Antes de publicar un producto derivado, avisa a [ccch1mneyyy](https://github.com/ccch1mneyyy) por [Issues](https://github.com/ccch1mneyyy/dsh-go/issues) o la [comunidad](#community) y enlaza al repositorio original.
+- **Derivados:** puedes hacer fork para aprender o alojarlo por tu cuenta. Antes de publicar un producto derivado, avisa a [ccch1mneyyy](https://github.com/ccch1mneyyy) por [Issues](https://github.com/shifuf/dsh-Go/issues) o la [comunidad](#community) y enlaza al repositorio original.
 - **Créditos:** [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), [DSH-TUI](https://github.com/ccch1mneyyy/dsh-TUI) y [ds-harness-remote](https://github.com/liguobao/ds-harness-remote).
 
 <p align="center"><sub>DSH Go es un cliente comunitario no oficial y no está afiliado ni respaldado por DeepSeek.</sub></p>

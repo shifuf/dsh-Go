@@ -17,6 +17,7 @@ import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_known_state.dart';
 import '../../state/agent_live_state.dart';
+import '../../state/unified_conversation_state.dart';
 import '../chat/agent/agent_mark.dart';
 import '../chat/composer.dart' show Composer;
 import '../chat/model_sheet.dart' show ComposerFootPill;
@@ -41,13 +42,15 @@ class AgentEngineComposerPill extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final backend = ref.watch(activeAgentBackendProvider);
+    ref.listen(unifiedConversationProvider.select((s) => s.error), (_, error) {
+      if (error != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+    });
     final agents = ref.watch(knownAgentsProvider);
     final label = backend == null
         ? l10n.agentBackendDsh
         : agents.where((agent) => agent.id == backend).firstOrNull?.label ?? backend;
-    final connection = ref.watch(activeConnectionProvider).value;
+    final connection = ref.watch(agentBackendsConnectionProvider);
     if (connection?.client.canReachAgentBackends != true) return const SizedBox.shrink();
-    ref.watch(agentBackendsProvider);
     return ComposerFootPill(
       actionKey: const ValueKey('composer-agent'),
       label: label,

@@ -436,7 +436,12 @@ final phoneTaskSeenProvider = NotifierProvider<PhoneTaskSeenController, ({bool a
 final starPromptSceneProvider = Provider<StarPromptScene>((ref) {
   final phone = ref.watch(phoneTaskSeenProvider);
   final session = ref.watch(currentSessionProvider);
-  final draft = ref.watch(draftStoreProvider.select((s) => s.drafts[session ?? 'new']));
+  final composing = ref.watch(
+    draftStoreProvider.select((s) {
+      final draft = s.drafts[session ?? 'new'];
+      return draft != null && (draft.text.trimLeft().isNotEmpty || draft.attachments.isNotEmpty);
+    }),
+  );
   return StarPromptScene(
     onScreen: ref.watch(appForegroundProvider) && ref.watch(chatOnScreenProvider),
     running: ref.watch(petFocusProvider)?.running ?? false,
@@ -444,7 +449,7 @@ final starPromptSceneProvider = Provider<StarPromptScene>((ref) {
     phoneActive: phone.active,
     phoneLastActive: phone.lastActive,
     voice: ref.watch(voiceInputActiveProvider),
-    composing: draft != null && (draft.text.trimLeft().isNotEmpty || draft.attachments.isNotEmpty),
+    composing: composing,
   );
 });
 

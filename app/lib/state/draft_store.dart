@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show listEquals;
@@ -34,6 +35,11 @@ class DraftStore extends Notifier<DraftState> {
   static const limit = 30;
 
   Timer? _write;
+  // The active composer updates one entry per keystroke. Keep the backing map
+  // live so reads used at session boundaries see the newest draft without
+  // rebuilding and publishing the whole 30-entry snapshot each time.
+  final _drafts = <String, ChatDraft>{};
+  late final Map<String, ChatDraft> _draftView = UnmodifiableMapView(_drafts);
   final _forgotten = <String>{};
   Future<void>? _restored;
   // Null once preferences were read; until then, keep even cleared edits.
@@ -77,32 +83,53 @@ class DraftStore extends Notifier<DraftState> {
       _restored = null;
     }
     // Anything typed before the load finished wins.
-    state = DraftState(
-      drafts: _latest({...restored, ...state.drafts}..removeWhere((key, _) => _forgotten.contains(key))),
-      loaded: true,
-    );
+    _replaceDrafts(_latest({...restored, ..._drafts}..removeWhere((key, _) => _forgotten.contains(key))));
+    state = DraftState(drafts: _draftView, loaded: true);
   }
 
   Map<String, ChatDraft> _latest(Map<String, ChatDraft> drafts) {
     final entries = drafts.entries.toList()..sort((a, b) => b.value.updatedAt.compareTo(a.value.updatedAt));
-    return Map.unmodifiable(Map.fromEntries(entries.take(limit)));
+    return Map.fromEntries(entries.take(limit));
+  }
+
+  void _replaceDrafts(Map<String, ChatDraft> drafts) {
+    _drafts
+      ..clear()
+      ..addAll(drafts);
   }
 
   /// Empty text and no attachments drops the slot.
   void save(String key, String text, List<DraftAttachment> attachments) {
     if (_forgotten.contains(key)) return;
-    final current = state.drafts[key];
+    final current = _drafts[key];
     if ((current?.text ?? '') == text && listEquals(current?.attachments ?? const [], attachments)) {
       return;
     }
     _editedBeforeRestore?.add(key);
-    final next = {...state.drafts};
+    final wasComposing = current != null && (current.text.trimLeft().isNotEmpty || current.attachments.isNotEmpty);
     if (text.isEmpty && attachments.isEmpty) {
-      next.remove(key);
+      _drafts.remove(key);
     } else {
-      next[key] = ChatDraft(text: text, attachments: List.unmodifiable(attachments), updatedAt: DateTime.now());
+      final draft = ChatDraft(text: text, attachments: List.unmodifiable(attachments), updatedAt: DateTime.now());
+      // Updating an existing conversation keeps its map slot. Reordering the
+      // whole 30-entry map belongs to restore, not to every character typed.
+      if (!_drafts.containsKey(key) && _drafts.length >= limit) {
+        final oldest = _drafts.entries.reduce(
+          (a, b) => a.value.updatedAt.isBefore(b.value.updatedAt) ? a : b,
+        );
+        _drafts.remove(oldest.key);
+      }
+      _drafts[key] = draft;
     }
-    state = DraftState(drafts: _latest(next), loaded: state.loaded);
+    final isComposing = text.trimLeft().isNotEmpty || attachments.isNotEmpty;
+    // Ordinary nonempty typing changes only the active editor. Do not notify
+    // every provider subscriber until an observable edge or attachment change.
+    final publish =
+        current == null ||
+        wasComposing != isComposing ||
+        !listEquals(current.attachments, attachments) ||
+        (text.isEmpty && attachments.isEmpty);
+    if (publish) state = DraftState(drafts: _draftView, loaded: state.loaded);
     _write?.cancel();
     _write = Timer(const Duration(milliseconds: 400), () => unawaited(flush()));
   }
@@ -113,7 +140,8 @@ class DraftStore extends Notifier<DraftState> {
   /// or the outgoing chat screen's save-on-selection/dispose callback.
   void forget(String key) {
     _forgotten.add(key);
-    state = DraftState(drafts: Map.unmodifiable({...state.drafts}..remove(key)), loaded: state.loaded);
+    _drafts.remove(key);
+    state = DraftState(drafts: _draftView, loaded: state.loaded);
     _write?.cancel();
     _write = Timer(const Duration(milliseconds: 400), () => unawaited(flush()));
   }
@@ -132,7 +160,7 @@ class DraftStore extends Notifier<DraftState> {
     await _restored;
     if (!ref.mounted || _editedBeforeRestore != null) return;
     final json = jsonEncode({
-      for (final MapEntry(:key, :value) in state.drafts.entries)
+      for (final MapEntry(:key, :value) in _drafts.entries)
         if (value.text.isNotEmpty) key: {'t': value.text, 'at': value.updatedAt.millisecondsSinceEpoch},
     });
     try {

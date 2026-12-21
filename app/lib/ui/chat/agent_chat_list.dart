@@ -5,8 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../plugins/native/native_state.dart';
 import '../../state/agent_backend_state.dart';
+import '../../state/app_notes.dart';
 import '../../state/attachments.dart' show splitUploadedFiles;
-import '../../state/chat_state.dart' show CommandNotice, PendingPrompt, SendMode;
+import '../../state/chat_state.dart' show ChatState, CommandNotice, PendingPrompt, SendMode;
 import '../../state/settings_state.dart';
 import '../common/bleed.dart';
 import '../features/feature_format.dart' show formatWhen;
@@ -16,6 +17,7 @@ import 'agent/agent_cards.dart';
 import 'agent/agent_images.dart';
 import 'chat_list.dart' show ChatRowList, StatusBarTop, replyStampOf;
 import 'chat_rows.dart';
+import 'chat_rows_cache.dart';
 import 'widgets/approval_card.dart';
 import 'widgets/assistant_message.dart';
 import 'widgets/attachments.dart' show HeldPicture, SentAttachments;
@@ -56,6 +58,7 @@ class AgentChatList extends ConsumerStatefulWidget {
     this.toTop,
     this.readOnly = false,
     this.scrollable = true,
+    this.asSliver = false,
     this.topPadding = 0,
     this.bottomPadding = 0,
     this.scrolledUnder,
@@ -98,6 +101,9 @@ class AgentChatList extends ConsumerStatefulWidget {
   /// False: a plain column for a page that scrolls itself.
   final bool scrollable;
 
+  /// Whether a non-scrollable list is returned as a lazy sliver for its parent.
+  final bool asSliver;
+
   /// Scrolling: the header's height, which the list runs on under (as
   /// [ChatList.topInset]); the first row starts 8 below it. Otherwise: the
   /// space above the rows.
@@ -125,21 +131,14 @@ class AgentChatList extends ConsumerStatefulWidget {
 }
 
 class _AgentChatListState extends ConsumerState<AgentChatList> {
-  /// The rows, and what they were made of: the same list goes to the list
-  /// while that is unchanged (an agent's status, usage or title moving on),
-  /// so it is not taken for new content.
-  List<ChatRow> _rows = const [];
-  ({
-    List<ChatItem> items,
-    List<ApprovalRequest> approvals,
-    List<UserQuestionRequest> questions,
-    PendingPrompt? pending,
-    bool running,
-    bool fold,
-    List<CommandNotice> commands,
-    List<TurnTrace> turns,
-  })?
-  _made;
+  final _rowCache = ChatRowsCache();
+
+  List<ChatItem>? _source;
+  bool _fluid = false;
+  List<ChatItem> _history = const [];
+  List<ChatItem> _visible = const [];
+  List<CommandNotice> _commandRows = const [];
+  List<TurnTrace> _turns = const [];
 
   Future<void> _noRespond(ApprovalRequest _, ApprovalDecision _) async {}
 
@@ -156,7 +155,7 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
 
   List<CommandNotice> _commands() {
     final transcript = widget.transcript;
-    if (transcript == null) return const [];
+    if (transcript == null || (transcript.compactions.isEmpty && transcript.outputs.isEmpty)) return const [];
     return [
       for (final c in transcript.compactions)
         CommandNotice(
@@ -188,14 +187,31 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
   /// reply that has not begun. On the fluid tier a reply that has not begun
   /// keeps its place, drawn as nothing (see [_row]), so its first words are
   /// revealed as they arrive instead of appearing in a lump.
-  static List<ChatItem> _shown(List<ChatItem> items, {required bool fluid}) {
-    bool empty(AssistantChatItem item) =>
-        item.text.trim().isEmpty && item.reasoning.trim().isEmpty && !item.interrupted && !(fluid && item.streaming);
-    if (!items.any((item) => item is AssistantChatItem && empty(item))) return items;
-    return [
-      for (final item in items)
-        if (item is! AssistantChatItem || !empty(item)) item,
-    ];
+  List<ChatItem> _shown(List<ChatItem> items, {required bool fluid}) {
+    final previous = _source;
+    final sameMode = _fluid == fluid;
+    if (sameMode && identical(previous, items)) return _visible;
+    _source = items;
+    _fluid = fluid;
+    bool visible(ChatItem item) =>
+        item is! AssistantChatItem ||
+        item.interrupted ||
+        (fluid && item.streaming) ||
+        item.text.trim().isNotEmpty ||
+        item.reasoning.trim().isNotEmpty;
+
+    final prefix = ChatRowsCache.livePrefixLength(items);
+    if (prefix != null) {
+      // Tool-only steps can leave empty replies in the durable prefix. Filter
+      // them once, keeping that prefix shared as the draft grows.
+      if (!sameMode || previous == null || ChatRowsCache.livePrefixLength(items, previous: previous) == null) {
+        _history = List.unmodifiable(items.take(prefix).where(visible));
+      }
+      final drafts = List<ChatItem>.unmodifiable(items.skip(prefix).where(visible));
+      return _visible = LiveChatItems.withTail(_history, drafts);
+    }
+    _history = const [];
+    return _visible = items.every(visible) ? items : items.where(visible).toList(growable: false);
   }
 
   static bool _same<T>(List<T> a, List<T> b, [bool Function(T a, T b)? equal]) {
@@ -219,43 +235,26 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
       identical(a, b) ||
       (a.turn == b.turn &&
           a.startSeq == b.startSeq &&
+          a.start == b.start &&
           a.endSeq == b.endSeq &&
           a.end == b.end &&
           identical(a.endReason, b.endReason) &&
           _same(a.spans, b.spans));
 
   List<ChatRow> _rowsFor({required bool fold, required bool fluid}) {
-    final made = (
-      items: _shown(widget.items, fluid: fluid),
-      approvals: widget.approvals,
-      questions: widget.readOnly ? const <UserQuestionRequest>[] : widget.questions,
-      pending: widget.pending,
-      running: widget.running,
-      fold: fold,
-      commands: _commands(),
-      turns: widget.turns,
-    );
-    final last = _made;
-    if (last != null &&
-        _same(last.items, made.items) &&
-        _same(last.approvals, made.approvals) &&
-        _same(last.questions, made.questions) &&
-        identical(last.pending, made.pending) &&
-        last.running == made.running &&
-        last.fold == made.fold &&
-        _same(last.commands, made.commands, _sameCommand) &&
-        _same(last.turns, made.turns, _sameTurn)) {
-      return _rows;
-    }
-    _made = made;
-    return _rows = deriveRows(
-      items: made.items,
-      approvals: made.approvals,
-      questions: made.questions,
-      pending: [?made.pending],
-      running: made.running,
-      commands: made.commands,
-      turns: made.turns,
+    final commands = _commands();
+    if (!_same(_commandRows, commands, _sameCommand)) _commandRows = commands;
+    if (!_same(_turns, widget.turns, _sameTurn)) _turns = widget.turns;
+    return _rowCache.update(
+      ChatState(
+        items: _shown(widget.items, fluid: fluid),
+        approvals: widget.approvals,
+        questions: widget.readOnly ? const [] : widget.questions,
+        pending: [?widget.pending],
+        running: widget.running,
+        commands: _commandRows,
+        turns: _turns,
+      ),
       foldTurns: fold,
     );
   }
@@ -267,15 +266,30 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
       fluid: AppMotion.fluid(context),
     );
     if (!widget.scrollable) {
+      final list = ChatRowList(
+        rows: rows,
+        index: _rowCache.index,
+        buildRow: _row,
+        turns: _turns,
+        scrollable: false,
+        asSliver: widget.asSliver,
+      );
+      if (widget.asSliver) {
+        return SliverPadding(
+          padding: EdgeInsets.only(top: widget.topPadding, bottom: widget.bottomPadding),
+          sliver: list,
+        );
+      }
       return Padding(
         padding: EdgeInsets.only(top: widget.topPadding, bottom: widget.bottomPadding),
-        child: ChatRowList(rows: rows, buildRow: _row, turns: widget.turns, scrollable: false),
+        child: list,
       );
     }
     return ChatRowList(
       rows: rows,
+      index: _rowCache.index,
       buildRow: _row,
-      turns: widget.turns,
+      turns: _turns,
       waiting: widget.readOnly ? 0 : widget.approvals.length + widget.questions.length,
       topInset: widget.topPadding,
       bottomInset: widget.bottomPadding,
@@ -320,9 +334,36 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
     );
   }
 
-  Widget _reply(AssistantChatItem item, {required bool showActions, TurnTrace? footnote}) {
+  // A draft patch keeps the other row objects. Keep their reply widgets with
+  // them, but let images and the available actions update independently.
+  final _replies =
+      Expando<
+        ({_AgentReplyScope scope, ValueChanged<String>? onQuote, VoidCallback? onSecondLook, VoidCallback? onOpenTurn})
+      >();
+
+  Widget _reply(AssistantRow row) {
+    final item = row.item;
+    final quote = widget.readOnly ? null : widget.onQuote;
+    final secondLook =
+        !widget.readOnly &&
+            !widget.running &&
+            widget.onSecondLook != null &&
+            identical(widget.items.reversed.whereType<AssistantChatItem>().firstOrNull, item)
+        ? widget.onSecondLook
+        : null;
+    final onOpenTurn = widget.onOpenTurn;
+    final cached = _replies[row];
+    if (cached != null &&
+        cached.scope.sessionId == widget.sessionId &&
+        cached.scope.backend == widget.backend &&
+        cached.onQuote == quote &&
+        cached.onSecondLook == secondLook &&
+        cached.onOpenTurn == onOpenTurn) {
+      return cached.scope;
+    }
     final stamp = replyStampOf(item);
-    return _AgentReplyScope(
+    final footnote = row.footnote;
+    final scope = _AgentReplyScope(
       sessionId: widget.sessionId,
       messageId: item.id,
       backend: widget.backend,
@@ -333,17 +374,16 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
         item: item.streaming && item.text.trim().isEmpty && item.reasoning.trim().isEmpty
             ? AssistantChatItem(id: item.id, rowKey: item.rowKey, text: '', reasoning: '')
             : item,
-        showActions: showActions,
-        onQuote: widget.readOnly ? null : widget.onQuote,
-        onSecondLook:
-            widget.readOnly || widget.running || !identical(widget.items.whereType<AssistantChatItem>().lastOrNull, item)
-            ? null
-            : widget.onSecondLook,
-        footnote: footnote == null ? null : TurnFootnote(trace: footnote, onTap: widget.onOpenTurn),
+        showActions: row.showActions,
+        onQuote: quote,
+        onSecondLook: secondLook,
+        footnote: footnote == null ? null : TurnFootnote(trace: footnote, onTap: onOpenTurn),
         onTap: stamp == null ? null : () => _toggleStamp(item.key),
         stamp: stamp == null ? null : MessageStampLine(id: item.key, open: _stamp, label: stamp),
       ),
     );
+    _replies[row] = (scope: scope, onQuote: quote, onSecondLook: secondLook, onOpenTurn: onOpenTurn);
+    return scope;
   }
 
   /// The files sent with a message show as cards, not as the paths the agent reads.
@@ -352,7 +392,7 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
     if (peer != null) {
       return PeerMessages(delivery: peer, items: widget.items, attachments: _sentAttachments('u${item.seq}', const []));
     }
-    final (:text, :files) = splitUploadedFiles(item.text);
+    final (:text, :files) = splitUploadedFiles(withoutAppNotes(item.text));
     return NativeMessageScope(
       sessionId: widget.sessionId,
       messageId: item.requestId ?? 'u${item.seq}',
@@ -374,7 +414,7 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
       UserRow(:final item, :final key) => _sent(item, key),
       // The same bubble the agent echoes, its pictures from this phone until then.
       PendingRow(:final prompt) => UserBubble(
-        text: prompt.text,
+        text: withoutAppNotes(prompt.text),
         attachments: prompt.attachments.isEmpty ? null : SentAttachments.pending(prompt.attachments),
         pendingLabel: switch (prompt.mode) {
           SendMode.steer => context.l10n.agentSendSteer,
@@ -382,10 +422,7 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
           _ => context.l10n.chatSending,
         },
       ),
-      AssistantRow(:final item, :final showActions, :final footnote) => _withImages(
-        _reply(item, showActions: showActions, footnote: footnote),
-        item.rowKey ?? item.id,
-      ),
+      final AssistantRow row => _withImages(_reply(row), row.item.rowKey ?? row.item.id),
       TurnFootnoteRow(:final trace) => Bleed(
         horizontal: 8,
         child: Align(
@@ -456,13 +493,9 @@ class _AgentReplyScope extends ConsumerWidget {
     final fenceKey = ref.watch(nativeBridgeProvider) == null
         ? ''
         : ref.watch(
-            nativeMessageFencesProvider(backend).select((fences) => fences.map((f) => '${f.package}/${f.id}').join(',')),
+            nativeMessageFencesProvider(backend)
+                .select((fences) => fences.map((f) => '${f.package}/${f.id}').join(',')),
           );
-    return NativeMessageScope(
-      sessionId: sessionId,
-      messageId: messageId,
-      backend: backend,
-      child: builder(fenceKey),
-    );
+    return NativeMessageScope(sessionId: sessionId, messageId: messageId, backend: backend, child: builder(fenceKey));
   }
 }
