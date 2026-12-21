@@ -30,14 +30,14 @@ export function newerVersion(candidate, installed) {
 }
 
 /** npm uses this host's configured registry and scoped credentials; nothing is installed. */
-export async function checkAgentUpdate(id, installed, { signal } = {}) {
+export async function checkAgentUpdate(id, installed, { signal, env } = {}) {
   const names = PACKAGES[id];
   if (!names) throw new AgentError('unsupported', `No update source for ${id}`);
-  const manager = managerCommand('npm');
+  const manager = managerCommand('npm', { env });
   if (!manager) throw new AgentError('update-unavailable', 'npm was not found on this host.');
   const packages = [];
   for (const name of names) {
-    const result = await runManager(manager, ['view', `${name}@latest`, 'version', '--json'], { signal });
+    const result = await runManager(manager, ['view', `${name}@latest`, 'version', '--json'], { signal, env });
     if (signal?.aborted) throw new AgentError('cancelled', 'Update check was cancelled.');
     if (result.code !== 0) throw new AgentError('update-check-failed', result.tail.join('\n') || 'The package registry did not answer.');
     let version;

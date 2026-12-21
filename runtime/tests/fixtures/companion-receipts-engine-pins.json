@@ -14,7 +14,7 @@
     "node_modules/@deepseek-ai/dsh-fs-local/lib/index.js": "ca69cb7d27df59fc6fec32c4f296289a6d8cdde0c95a5671b8fb3b57fa591a59",
     "node_modules/@deepseek-ai/dsh-fs-sandbox/lib/index.js": "ade29c2f48e94b3c74656c73017413dafa4fe35f4ad84315f30230fc70a467e9",
     "node_modules/@deepseek-ai/dsh-fs/lib/index.js": "6697c2de19caa9f98d2149207974be33bfed9c21fd83ac06869a66d0e7c2188d",
-    "node_modules/@deepseek-ai/dsh-llm/lib/index.js": "b0f972d9cec0a745b53d6923db80ddeb5a243681ffa8cd5473309ca7f9a2ae2c",
+    "node_modules/@deepseek-ai/dsh-llm/lib/index.js": "71329f5d1d0c15b2a64ac1d6df462b207c49a60caea66de902cd0d7c74d8fe55",
     "node_modules/@deepseek-ai/dsh-sandbox-policy/lib/index.js": "0dedd0d9392852c604a06d0c7aa195a39cf47a47f2f96e5243ab8ba175fedfc5",
     "node_modules/@deepseek-ai/dsh-sandbox/lib/index.js": "da8bafba768c483322ce8ad62362592093a8851c4f7e35ddbab0500215024161",
     "node_modules/@deepseek-ai/dsh-session-data-persisted/lib/index.js": "72e606fff6ec970e78b6510302842ff0bab5bf4da686313c7f565d56c196af49",

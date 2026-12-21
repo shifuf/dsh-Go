@@ -121,7 +121,9 @@ test('channel selection passes every DSH model into Codex without adopting loopb
   assert.deepEqual(store.read().channels[0].models, { fast: 'fast', slow: 'slow' });
   const listing = await hub.channels();
   assert.equal(listing.channels.length, 1);
-  assert.doesNotMatch(JSON.stringify(listing), /127\.0\.0\.1|keyTail/);
+  const { gateway: { host, ...status }, ...rest } = listing;
+  assert.equal(host, '127.0.0.1');
+  assert.doesNotMatch(JSON.stringify({ ...rest, status }), /127\.0\.0\.1|keyTail/);
   await hub.useChannel(channel.id, 'codex', false);
   assert.equal(store.read().channels.length, 0);
 });

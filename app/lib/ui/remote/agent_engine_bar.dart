@@ -17,7 +17,6 @@ import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_known_state.dart';
 import '../../state/agent_live_state.dart';
-import '../../state/connection_state.dart';
 import '../chat/agent/agent_mark.dart';
 import '../chat/composer.dart' show Composer;
 import '../chat/model_sheet.dart' show ComposerFootPill;
@@ -30,6 +29,8 @@ import '../theme/theme.dart';
 import 'agent_backend_section.dart';
 import 'agent_sign_in_page.dart';
 import 'agents_page.dart';
+import 'channels/agent_route_chip.dart';
+import 'channels/channel_bits.dart' show agentHasChannels;
 
 /// The active chat engine at the composer's foot, where it can be changed
 /// without opening the drawer. The same sheet exposes detection errors and retry.
@@ -75,9 +76,7 @@ class AgentEngineBar extends ConsumerWidget {
     final l10n = context.l10n;
     final choice = ref.watch(agentBackendChoiceProvider);
     final agents = ref.watch(knownAgentsProvider);
-    final hasNativeDsh = hostHasNativeDsh(
-      connectionHasDsh: ref.watch(activeConnectionProvider.select((c) => c.value?.hasDsh)),
-    );
+    final hasNativeDsh = ref.watch(activeHostHasNativeDshProvider);
     final options = resolveAgentEngineOptions(
       known: agents,
       dshLabel: l10n.agentBackendDsh,
@@ -99,38 +98,54 @@ class AgentEngineBar extends ConsumerWidget {
       onLeave();
     }
 
+    // The chosen agent's chat is on screen and has its detection already.
+    final chosen = choice == null
+        ? null
+        : ref.watch(agentBackendsProvider.select((s) => s.value?.backends.where((b) => b.id == choice).firstOrNull));
+
     return Padding(
       padding: padding,
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                spacing: 6,
-                children: [
-                  for (final option in options)
-                    _EngineCapsule(
-                      id: option.iconId,
-                      label: option.label,
-                      selected: choice == option.backendId,
-                      tone: option.backendId == null ? null : toneOf(option.backendId!),
-                      // Signing in first; that page chooses it once it can run.
-                      onTap: () => option.signInMissing && option.backendId != null
-                          ? push(AgentSignInPage.route(option.backendId!, choose: true))
-                          : unawaited(ref.read(agentBackendChoiceProvider.notifier).select(option.backendId)),
-                    ),
-                ],
+          Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    spacing: 6,
+                    children: [
+                      for (final option in options)
+                        _EngineCapsule(
+                          id: option.iconId,
+                          label: option.label,
+                          selected: choice == option.backendId,
+                          tone: option.backendId == null ? null : toneOf(option.backendId!),
+                          // Signing in first; that page chooses it once it can run.
+                          onTap: () => option.signInMissing && option.backendId != null
+                              ? push(AgentSignInPage.route(option.backendId!, choose: true))
+                              : unawaited(ref.read(agentBackendChoiceProvider.notifier).select(option.backendId)),
+                        ),
+                    ],
+                  ),
+                ),
               ),
+              IconButton(
+                tooltip: l10n.agentsManage,
+                visualDensity: VisualDensity.compact,
+                color: DshColors.of(context).textTertiary,
+                icon: const Icon(AppIcons.configure, size: 18),
+                onPressed: () => push(AgentsPage.route()),
+              ),
+            ],
+          ),
+          if (choice != null && agentHasChannels(chosen))
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: AgentRouteChip(backendId: choice),
             ),
-          ),
-          IconButton(
-            tooltip: l10n.agentsManage,
-            visualDensity: VisualDensity.compact,
-            color: DshColors.of(context).textTertiary,
-            icon: const Icon(AppIcons.configure, size: 18),
-            onPressed: () => push(AgentsPage.route()),
-          ),
         ],
       ),
     );

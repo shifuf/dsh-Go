@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const RELAY = '/opt/dsh-app/phone/relay.cjs';
 const CONFIG = '/var/lib/dsh-app/phone/bridge.json';
-const SCRIPT = fileURLToPath(new URL('./phone-mcp.js', import.meta.url));
+const SCRIPT = fileURLToPath(new URL('./phone-relay-shim.js', import.meta.url));
 const failure = message => new Error(message);
 
 /** One native connection per external session; tool calls are never replayed. */
@@ -87,6 +87,17 @@ export class PhoneServer {
   }
 
   static available() { return Boolean(process.env.DSH_GO_RUNTIME_ROOT?.trim()) && existsSync(RELAY) && existsSync(CONFIG); }
+
+  async lendMcp(sessionKey) {
+    const phone = await this.lend(sessionKey);
+    return {
+      servers: [phone.server], phoneSessionId: phone.sessionId,
+      onTurnStart: phone.begin,
+      onTurnEnd: (_key, completion) => phone.endRun(completion),
+      onCancel: () => phone.endRun(),
+      end: phone.close,
+    };
+  }
 
   async lend(sessionKey) {
     this.#listening ??= (async () => {

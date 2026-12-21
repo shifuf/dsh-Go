@@ -30,10 +30,10 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
+import '../../state/agent_channel_switch.dart';
 import '../../state/agent_settings_state.dart';
-import '../../state/model_channels_state.dart';
 import '../../state/android_features.dart';
-import '../../state/connection_state.dart';
+import '../../state/model_channels_state.dart';
 import '../common/app_dialog.dart';
 import '../common/expand_reveal.dart';
 import '../common/list_page_row.dart';
@@ -60,6 +60,10 @@ import 'model_channels_page.dart';
   AgentApiKeys? keys,
   String? auth,
 }) {
+  // A channel the Host routes it through comes before its own sign-in.
+  if (backend.activeChannel case final channel?) {
+    return (text: l10n.modelChannelsRunsOn(channel.name), tone: StatusTone.ok);
+  }
   final key = keys?.current;
   if (key != null || (keys == null && backend.apiKey != null)) {
     final tail = key?.keyTail;
@@ -153,7 +157,7 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
   @override
   void initState() {
     super.initState();
-    final connection = ref.read(activeConnectionProvider).value;
+    final connection = ref.read(agentBackendsConnectionProvider);
     if (connection == null) {
       _checking = false;
     } else {
@@ -231,8 +235,12 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
     _ => keyActive ? null : backend.auth,
   };
 
+  /// Whether the Host's channels go to this agent (DSH's own adapter is not one).
+  bool _hasChannels(ModelChannels? all) => all?.targets.any((target) => target.backend == _id) ?? false;
+
   void _changed() {
     ref.invalidate(agentApiKeysProvider(_id));
+    ref.invalidate(modelChannelsProvider);
     ref.read(agentBackendsRefreshProvider.notifier).refresh();
   }
 
@@ -348,8 +356,21 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
   Future<void> _useAccount({required bool keyActive}) async {
     if (keyActive) {
       setState(() => _busy = true);
+      final channel = ref
+          .read(agentBackendsProvider)
+          .value
+          ?.backends
+          .where((b) => b.id == _id)
+          .firstOrNull
+          ?.activeChannel
+          ?.id;
       try {
-        await _channel!.useApiKey(_id, null);
+        // Off the channel the Host routes it through, else off its own API key.
+        if (channel != null) {
+          await switchAgentChannel(ref, backend: _id, current: channel);
+        } else {
+          await _channel!.useApiKey(_id, null);
+        }
       } on DshException catch (error) {
         if (!mounted) return;
         setState(() => _busy = false);
@@ -393,10 +414,18 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
   }
 
   Future<void> _openKeys() async {
+    // A Host with channels for this agent has every route on one page; else its keys.
     final shared = await ref.read(modelChannelsProvider.future).catchError((_) => null);
     if (!mounted) return;
-    await Navigator.of(context).push(shared == null ? AgentApiKeysPage.route(_id) : ModelChannelsPage.route(_id));
+    final channels = _hasChannels(shared);
+    await Navigator.of(context).push(channels ? ModelChannelsPage.route(_id) : AgentApiKeysPage.route(_id));
     if (!mounted || !widget.choose) return;
+    if (channels) {
+      final all = await ref.read(modelChannelsProvider.future).catchError((_) => null);
+      final target = all?.targets.where((t) => t.backend == _id).firstOrNull;
+      if (mounted && (target?.active != null || all?.usedBy(_id) != null)) _choose();
+      return;
+    }
     final keys = await ref.read(agentApiKeysProvider(_id).future).catchError((_) => null);
     if (mounted && keys?.active != null) _choose();
   }
@@ -486,8 +515,8 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
     final l10n = context.l10n;
     final snapshot = ref.watch(agentBackendsProvider);
     final backend = snapshot.value?.backends.where((b) => b.id == _id).firstOrNull;
-    final shared = agentTakesKeys(_id) ? ref.watch(modelChannelsProvider).value : null;
     final keysAsync = agentTakesKeys(_id) ? ref.watch(agentApiKeysProvider(_id)) : null;
+    final shared = ref.watch(modelChannelsProvider).value;
     final keys = keysAsync?.value;
     final label = backend?.label ?? _id;
     final summary = backend == null || _checking
@@ -522,7 +551,8 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
     final l10n = context.l10n;
     final label = backend.label;
     final view = _view;
-    final keyActive = keys?.active != null || (keys == null && backend.apiKey != null);
+    final keyActive = keys?.active != null || (keys == null && backend.apiKey != null) || backend.activeChannel != null;
+    final channels = _hasChannels(shared);
     final auth = _auth(backend, keyActive: keyActive);
     final accountOk = auth == 'ok';
     final command = _command;
@@ -559,18 +589,25 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
           chevron: false,
           onTap: idle && (keyActive || !accountOk) ? () => unawaited(_useAccount(keyActive: keyActive)) : null,
         ),
-      if (agentTakesKeys(_id))
+      if (channels)
+        ListPageRow(
+          key: const ValueKey('sign-in-channels'),
+          icon: AppIcons.apiKey,
+          title: l10n.channelSignInRow,
+          subtitle: backend.activeChannel != null
+              ? agentSignInSummary(l10n, backend).text
+              : shared?.channels.where((channel) => channel.fromDsh && channel.fits.contains(_id)).firstOrNull?.name ??
+                    l10n.channelSignInRowHint,
+          subtitleMaxLines: 2,
+          trailing: backend.activeChannel != null ? const SelectedMark() : null,
+          chevron: true,
+          onTap: idle ? () => unawaited(_openKeys()) : null,
+        )
+      else if (agentTakesKeys(_id))
         ListPageRow(
           icon: AppIcons.apiKey,
-          title: shared != null
-              ? l10n.modelChannelsTitle
-              : _id == 'acp:agy'
-              ? l10n.agentApiKeyUseGemini
-              : l10n.agentApiKeyUse,
-          subtitle: keyActive
-              ? agentSignInSummary(l10n, backend, keys: keys).text
-              : shared?.channels.where((channel) => channel.fromDsh && channel.fits.contains(_id)).firstOrNull?.name ??
-                    agentApiKeyHint(l10n, _id),
+          title: _id == 'acp:agy' ? l10n.agentApiKeyUseGemini : l10n.agentApiKeyUse,
+          subtitle: keyActive ? agentSignInSummary(l10n, backend, keys: keys).text : agentApiKeyHint(l10n, _id),
           trailing: keyActive ? const SelectedMark() : null,
           chevron: true,
           onTap: idle ? () => unawaited(_openKeys()) : null,

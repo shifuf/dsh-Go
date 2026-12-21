@@ -5,9 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/agent_backend_state.dart' show agentBackendsConnectionProvider;
 import '../../state/agent_install_state.dart';
 import '../../state/agent_settings_state.dart';
-import '../../state/connection_state.dart';
 import '../common/list_page_row.dart';
 import '../theme/app_icons.dart';
 import 'agent_sign_in_page.dart' show AgentRowSpinner;
@@ -29,17 +29,17 @@ class _AgentUpdateCardState extends ConsumerState<AgentUpdateCard> {
   Object? _connection;
 
   Future<void> _check() async {
-    final connection = ref.read(activeConnectionProvider).value;
+    final connection = ref.read(agentBackendsConnectionProvider);
     if (connection == null || _checking) return;
     setState(() { _checking = true; _error = null; _connection = connection; _update = null; });
     final channel = connection.client.openAgentChannel();
     try {
       final update = await channel.checkBackendUpdate(widget.backend.id);
-      if (mounted && identical(connection, ref.read(activeConnectionProvider).value)) {
+      if (mounted && identical(connection, ref.read(agentBackendsConnectionProvider))) {
         setState(() => _update = update);
       }
     } catch (error) {
-      if (mounted && identical(connection, ref.read(activeConnectionProvider).value)) {
+      if (mounted && identical(connection, ref.read(agentBackendsConnectionProvider))) {
         setState(() => _error = error);
       }
     } finally {
@@ -51,7 +51,7 @@ class _AgentUpdateCardState extends ConsumerState<AgentUpdateCard> {
   @override
   Widget build(BuildContext context) {
     final backend = widget.backend, l10n = context.l10n;
-    final connection = ref.watch(activeConnectionProvider).value;
+    final connection = ref.watch(agentBackendsConnectionProvider);
     final update = identical(_connection, connection) ? _update : null;
     final error = identical(_connection, connection) ? _error : null;
     final progress = ref.watch(agentInstallsProvider)[backend.id];

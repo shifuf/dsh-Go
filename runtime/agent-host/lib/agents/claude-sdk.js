@@ -26,9 +26,12 @@ function installedVersion(dir) {
   }
 }
 
-export function installedClaudeSdkVersion(dataRoot) {
+/** Synchronous version of the host-installed Claude Agent SDK, or undefined when missing. */
+export function claudeSdkInstalledVersion(dataRoot) {
   return installedVersion(claudeSdkDir(dataRoot));
 }
+
+export { claudeSdkInstalledVersion as installedClaudeSdkVersion };
 
 /** The Claude Code runtime an installed SDK carries for this platform; it signs in a host that has no `claude` of its own. */
 export function bundledClaude(dataRoot) {
@@ -51,14 +54,15 @@ export function useInstalledClaudeSdk(module, dataRoot) {
   return true;
 }
 
-export async function installClaudeSdk(dataRoot, version, { signal, onProgress } = {}) {
+export async function installClaudeSdk(dataRoot, version, { signal, onProgress, env } = {}) {
   const previous = claudeSdkDir(dataRoot);
   // A new path avoids Node's module cache keeping the earlier SDK after an update.
-  const dir = installedVersion(previous) && installedVersion(previous) !== version
+  const current = installedVersion(previous);
+  const dir = current && current !== version
     ? join(dataRoot, 'claude-sdk', 'versions', version) : previous;
   mkdirSync(dir, { recursive: true });
   if (!existsSync(join(dir, 'package.json'))) writeFileSync(join(dir, 'package.json'), '{"private":true}\n');
-  const result = await installPackages([{ name: PACKAGE, version }], { directory: dir, signal, onProgress });
+  const result = await installPackages([{ name: PACKAGE, version }], { directory: dir, signal, onProgress, env });
   const ok = result.code === 0 && !signal?.aborted && installedVersion(dir) === version;
   if (ok && dir !== previous) {
     const active = join(dataRoot, 'claude-sdk', 'active.json');

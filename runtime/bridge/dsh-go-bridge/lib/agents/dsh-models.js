@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { anthropic, modelInput, responses } from './dsh-wire.js';
 
-export const isDshChannel = id => /^dsh_[0-9a-f]{32}$/.test(id);
+export { isDshChannel } from './api-keys.js';
 
 export class DshModels {
   #ctx;
