@@ -8,7 +8,7 @@ App 以 APK 分发、不上商店，更新靠 App 自己查 GitHub Releases、�
 
 ## 资产约定
 
-每个版本一个 GitHub Release，仓库 `shifuf/dsh-Go`，必须公开（私有仓库匿名访问一律 404，App 只会显示「暂时检查不了」）。同一组文件也放在公开下载桶：`https://dl.chimneys.ai/download/<版本>/<文件>`，最新版的清单在 `https://dl.chimneys.ai/update.json`（见「公开下载桶 dl」）。
+每个版本一个 GitHub Release，仓库 `shifuf/dsh-Go`，必须公开（私有仓库匿名访问一律 404，App 只会显示「暂时检查不了」）。默认发布只上传 GitHub Release。只有在显式运行 `services/share-worker/scripts/publish-release.sh` 并配置 R2 时，才会同步到公开下载桶 `https://dl.chimneys.ai/download/<版本>/<文件>`，最新版清单也才会放在那里（见「公开下载桶 dl」）。
 
 正式版统一提供 arm64 安装包。`update.json` 供更新清单回退读取，`SHA256SUMS` 供缺少 GitHub digest 时校验 APK，`*.dshdelta` 是从最近几个旧版升上来的增量补丁（`docs/design/delta-update.md`），都由 App 自己用，不要求用户手动下载。GitHub 自动生成的 Source code 压缩包是源码快照，不是安装包。
 
@@ -181,7 +181,7 @@ npx wrangler r2 object put dshgo-share/beta/update.json --file prev-channel.json
 - 页面上用分段按钮切换（纯 CSS，不跑脚本）；`?via=cn|global|github` 直接指定线路，`?lang=zh|en` 指定语言（默认跟浏览器）。
 - 一条线路只在**配置了**并且**这一版确实传上去了**时出现：`beta/update.json` 的 `routes` 由发布脚本在下载核对之后写入。`CN_BASE_URL` 为空时国内线路整项隐藏；没有 `routes` 的旧清单只给海外线路。
 - 安装说明（Android 8.0+、允许浏览器安装未知应用）和「社区作品，非 DeepSeek 官方应用」在页面上；微信、QQ 内置浏览器里仍是「在浏览器打开」提示页。
-- App 内更新：带通道令牌的包走 `/beta/update.json` 和 R2，其余走 GitHub 和公共加速镜像；公开下载桶根目录的 `update.json` 也给 App 读（App 侧见 `app/lib/update/`）。香港桶目前只给网页用。
+- App 内更新：带通道令牌的包走 `/beta/update.json` 和 R2，其余走 GitHub 和公共加速镜像；启用 R2 发布时，公开下载桶根目录的 `update.json` 也给 App 读（App 侧见 `app/lib/update/`）。香港桶目前只给网页用。
 
 ### 公开下载桶 dl（dl.chimneys.ai）
 
@@ -463,7 +463,7 @@ App 这边（`app/lib/update/delta.dart`、`app/lib/state/update_state.dart`）�
 | 源 | 用于 | 好处 | 坏处 |
 |---|---|---|---|
 | 内测通道 `go.chimneys.ai/beta/update.json`（带通道令牌的包才有，同版本优先） | 元数据 + APK（同一令牌） | 不公开；国内可达；发版即生效 | 令牌编在包里，可被提取；没令牌的包用不了 |
-| 自有下载站 `dl.chimneys.ai`（用 `DSH_UPDATE_MIRROR` 配置时） | 元数据 `/update.json`（最新公开版，资产带绝对地址）+ APK 和补丁 `/download/<版本>/<文件>`（下载也排第一） | 自己的，完全可控；不占 GitHub 配额；有补丁 | 流量和可达性要自己盯；国内速度看 Cloudflare 线路 |
+| 自有下载站 `dl.chimneys.ai`（显式配置 `DSH_UPDATE_MIRROR` 并运行 R2 发布时） | 元数据 `/update.json`（最新公开版，资产带绝对地址）+ APK 和补丁 `/download/<版本>/<文件>`（下载也排第一） | 自己的，完全可控；不占 GitHub 配额；有补丁 | 需要单独配置和发布，流量与可达性要自己盯 |
 | `github.com/…/releases/latest/download/update.json` | 元数据 + APK | 不占 API 配额；和 APK 同一个 CDN | 国内常慢或不通 |
 | 公共加速镜像（默认 `ghfast.top`、`gh-proxy.com`） | 元数据 + APK | 零成本，国内大多能用 | 第三方：随时失效、换域名（几个月一换很常见），有的整段网络一律 403（`ghfast.top` 2026-11 起从我们机器出去全是 403，仍留在列表里，被拒只多一次请求）；能看到下载者 IP；大文件可能限速；理论上能篡改内容（见下） |
 | GitHub API `releases/latest`（GitHub 清单失败时） | 元数据 | 官方；带 digest，不额外请求校验和 | 匿名 60 次/小时/IP，校园网、运营商 NAT 和代理出口下常常已经 403；回答里没有补丁；国内常超时 |
