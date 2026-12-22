@@ -39,6 +39,17 @@ class ReleaseRuntimeArtifactTest(unittest.TestCase):
         self.assertIn("cat \"$parts\"/rootfs-arm64-v8a.tar.xz.part[0-3][0-9] > \"$rootfs\"", workflow)
         self.assertIn("$ROOT/tooling/check_runtime_bundle.py", (ROOT / "tooling" / "build-apk.sh").read_text(encoding="utf-8"))
 
+    def test_release_is_published_on_github_hosted_runner_from_verified_artifact(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        publish = workflow.split("  publish:\n", 1)[1]
+        self.assertIn("name: apk-${{ inputs.version }}", workflow)
+        self.assertIn("name: Publish the GitHub-built APK artifact", publish)
+        self.assertIn("needs: apk", publish)
+        self.assertIn("runs-on: ubuntu-24.04", publish)
+        self.assertIn("sha256sum -c -", publish)
+        self.assertIn("gh release upload", publish)
+        self.assertNotIn("dsh-go-release-windows", publish)
+
     def test_signing_key_is_verified_before_runtime_download_or_flutter_build(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         materialize = workflow.index("- name: Materialize the signing key")

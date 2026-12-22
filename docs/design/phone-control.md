@@ -46,7 +46,7 @@
 | `root` | 对应模式 | 显式准备或开启「保持 root 通道」；默认不自动 `su`，probe 校验 `uid=0` 与协议版本 |
 | `adb` | 对应模式 | 无线调试自配对与 `adbd` 连接，启动同一特权服务 |
 
-不打扰模式下的 Root Shell 不得操作主屏。用户要求安装 APK 时只允许对 `/sdcard/Download/DSH-Go/` 下单个 APK 执行直接 `pm install`，随后仍检查已选终端权限；其余 Root Shell 命令继续拒绝。
+不打扰模式下的 Root Shell 不得操作主屏。用户要求安装本机已有 APK 时，仅允许对绝对路径 APK 执行单条直接 `pm install`。命令不可附带其它绝对路径、Shell 运算符、变量或其它命令，随后仍检查已选终端权限与 su 授权。
 
 ## 最小验证命令
 

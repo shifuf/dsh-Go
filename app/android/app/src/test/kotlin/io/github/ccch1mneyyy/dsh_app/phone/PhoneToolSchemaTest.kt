@@ -77,27 +77,41 @@ class PhoneToolSchemaTest {
         assertEquals(ShellVerdict.Allow, ShellGuard.judge(ShellMode.FULL, "pwd", emptySet()))
     }
 
-    @Test fun dndRootShellExceptionRecognizesOnlyDirectDownloadApkInstall() {
+    @Test fun dndRootShellExceptionRecognizesDirectLocalApkInstall() {
         for (command in listOf(
             "pm install /sdcard/Download/DSH-Go/app.apk",
             "pm install -r /sdcard/Download/DSH-Go/dsh-go-2.2.0.apk",
+            "pm install -r /sdcard/YunFanLocal/app.apk",
+            "pm install -r -t --user 0 /storage/emulated/0/YunFanLocal/app.apk",
+            "/system/bin/pm install -r /data/local/tmp/app.APK",
+            "pm install -r '/sdcard/YunFanLocal/云帆 本地.apk'",
+            "pm install -r \"/sdcard/Download/app release.apk\"",
         )) {
             assertTrue(command, RootShell.isLocalApkInstall(Args(mapOf("command" to command))))
         }
         for (command in listOf(
             "id",
-            "pm install -r /sdcard/Download/app.apk",
-            "pm install -r /sdcard/Download/DSH-Go/../app.apk",
+            "pm install -r app.apk",
+            "pm install -r /sdcard/YunFanLocal/app.zip",
             "pm install -r /sdcard/Download/DSH-Go/app.apk && pm clear example.app",
-            "pm install --user 0 /sdcard/Download/DSH-Go/app.apk",
+            "pm install /sdcard/YunFanLocal/app.apk; input keyevent 3",
+            "pm install /sdcard/YunFanLocal/app.apk | cat",
+            "pm install /sdcard/YunFanLocal/app.apk > /sdcard/output",
+            "pm install /sdcard/YunFanLocal/*.apk",
+            "pm install # /sdcard/YunFanLocal/app.apk",
+            "pm install /sdcard/YunFanLocal/other.apk /sdcard/YunFanLocal/app.apk",
+            "pm install \"/sdcard/${'$'}(input keyevent 3).apk\"",
+            "pm install /sdcard/`input keyevent 3`.apk",
             "pm\ninstall\n-r\n/sdcard/Download/DSH-Go/app.apk",
             "pm uninstall example.app",
-            "pm install -r /sdcard/YunFanLocal/app.apk",
+            "sh -c 'pm install /sdcard/YunFanLocal/app.apk'",
         )) {
             assertFalse(command, RootShell.isLocalApkInstall(Args(mapOf("command" to command))))
         }
         assertFalse(RootShell.isLocalApkInstall(Args(mapOf(
             "command" to "pm install /sdcard/Download/DSH-Go/app.apk", "other" to true))))
+        assertFalse(RootShell.isLocalApkInstall(Args(mapOf(
+            "command" to "pm install -r /sdcard/YunFanLocal/app.apk extra"))))
     }
 
     @Test fun advancedModeLocksPackageManagementEvenWhenPmIsSelected() {

@@ -104,17 +104,21 @@ class PhoneDisplayExecutionTest {
         assertFalse(rootRunnerReached)
     }
 
-    @Test fun dndAllowsOnlyDirectDownloadApkInstallToReachRootShellPolicy() {
+    @Test fun dndAllowsDirectLocalApkInstallToReachRootShellPolicy() {
         val task = PhoneTasks()
-        var rootShellReached = false
-        val core = core(task, preferBackground = true) { rootShellReached = true }
+        var rootShellCalls = 0
+        val core = core(task, preferBackground = true) { rootShellCalls++ }
 
-        val output = core.call(PhoneToolCatalog.SHELL,
-            mapOf("command" to "pm install -r /sdcard/Download/DSH-Go/dsh-go-2.2.0.apk"))
+        for (path in listOf(
+            "/sdcard/Download/DSH-Go/dsh-go-2.2.0.apk",
+            "/sdcard/YunFanLocal/dsh-go.apk",
+        )) {
+            val output = core.call(PhoneToolCatalog.SHELL, mapOf("command" to "pm install -r $path"))
 
-        assertTrue(output.isError)
-        assertFalse(output.text.contains("不打扰模式"))
-        assertTrue("the scoped install should reach the existing terminal permission check", rootShellReached)
+            assertTrue(output.isError)
+            assertFalse(output.text.contains("不打扰模式"))
+        }
+        assertEquals("the scoped installs should reach the existing terminal permission check", 2, rootShellCalls)
     }
 
     @Test fun abandonedBodyCannotCaptureNewASerialAtFirstSay() {

@@ -337,23 +337,39 @@ jobs:
             ${{ steps.assets.outputs.out }}/update.json
           retention-days: 14
 
-      - name: Attach them to the release
-        if: inputs.upload_release
+  publish:
+    name: Publish the GitHub-built APK artifact
+    if: inputs.upload_release
+    needs: apk
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download the APK artifact built by the Windows runner
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apk-${{ inputs.version }}
+          path: release-artifact
+
+      - name: Verify the APK against its release checksum
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION_NAME: ${{ steps.version.outputs.name }}
-          OUT: ${{ steps.assets.outputs.out }}
-          RELEASE_APK: ${{ steps.assets.outputs.release }}
-          DEBUG_APK: ${{ steps.assets.outputs.debug }}
+          VERSION_NAME: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          assets=("$OUT/$RELEASE_APK")
-          [ -n "$DEBUG_APK" ] && assets+=("$OUT/$DEBUG_APK")
-          assets+=("$OUT/SHA256SUMS")
+          apk="release-artifact/dsh-go-$VERSION_NAME-arm64.apk"
+          test -s "$apk"
+          grep -F "  ${apk##*/}" release-artifact/SHA256SUMS | sha256sum -c -
+
+      - name: Publish the APK and release metadata
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_NAME: ${{ inputs.version }}
+          APK_DIR: release-artifact
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          assets=("$APK_DIR"/dsh-go-"$VERSION_NAME"-arm64*.apk)
+          assets+=("$APK_DIR/SHA256SUMS" "$APK_DIR/update.json")
           gh release view "v$VERSION_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create "v$VERSION_NAME" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "DSH Go $VERSION_NAME" --generate-notes
-          export NO_PROXY="${NO_PROXY:+$NO_PROXY,}uploads.github.com"
-          export no_proxy="$NO_PROXY"
-          gh release upload "v$VERSION_NAME" \
-            "${assets[@]}" \
-            "$OUT/update.json" --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "v$VERSION_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"

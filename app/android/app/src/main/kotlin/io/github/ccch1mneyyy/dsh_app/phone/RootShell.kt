@@ -10,18 +10,46 @@ internal object RootShell {
 
     fun isLocalApkInstall(args: Args): Boolean {
         if (!args.onlyKeys("command", "timeoutMs")) return false
-        val words = args.str("command")?.trim()?.split(Regex("[ \t]+")) ?: return false
-        return when {
-            words.size == 4 && words[0] == "pm" && words[1] == "install" && words[2] == "-r" ->
-                localApkPath(words[3])
-            words.size == 3 && words[0] == "pm" && words[1] == "install" -> localApkPath(words[2])
-            else -> false
-        }
+        val words = literalArguments(args.str("command") ?: return false) ?: return false
+        return words.size >= 3 && words[0] in setOf("pm", "/system/bin/pm") &&
+            words[1] == "install" &&
+            words.drop(2).dropLast(1).none { it.startsWith("/") } &&
+            words.last().startsWith("/") && words.last().endsWith(".apk", ignoreCase = true)
     }
 
-    private fun localApkPath(path: String) =
-        path.startsWith("/sdcard/Download/DSH-Go/") &&
-            path.removePrefix("/sdcard/Download/DSH-Go/").matches(Regex("[A-Za-z0-9][A-Za-z0-9._+-]*\\.apk", RegexOption.IGNORE_CASE))
+    // DND may allow installation, so shell operators and expansions must stay outside this exception.
+    private fun literalArguments(command: String): List<String>? {
+        val words = mutableListOf<String>()
+        var word: StringBuilder? = null
+        var quote: Char? = null
+        for (char in command.trim()) {
+            when {
+                char == '\n' || char == '\r' -> return null
+                quote != null -> {
+                    if (char == quote) quote = null
+                    else {
+                        if (quote == '"' && char in "\\${'$'}`") return null
+                        checkNotNull(word).append(char)
+                    }
+                }
+                char == ' ' || char == '\t' -> {
+                    word?.let { words += it.toString() }
+                    word = null
+                }
+                else -> {
+                    if (word == null) word = StringBuilder()
+                    when (char) {
+                        '\'', '"' -> quote = char
+                        in "\\${'$'}`;&|<>()*?[]{}#" -> return null
+                        else -> word.append(char)
+                    }
+                }
+            }
+        }
+        if (quote != null) return null
+        word?.let { words += it.toString() }
+        return words
+    }
 
     data class Result(val text: String, val error: Boolean = false, val summary: String, val decision: String? = null)
 
