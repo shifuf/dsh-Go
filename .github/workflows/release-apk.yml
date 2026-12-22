@@ -41,7 +41,7 @@ env:
 jobs:
   apk:
     name: Build the release and debug APKs
-    runs-on: [self-hosted, dsh-go-release]
+    runs-on: [self-hosted, dsh-go-release-windows]
     timeout-minutes: 45
     defaults:
       run:
