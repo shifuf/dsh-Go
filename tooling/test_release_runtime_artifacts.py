@@ -44,9 +44,13 @@ class ReleaseRuntimeArtifactTest(unittest.TestCase):
         publish = workflow.split("  publish:\n", 1)[1]
         self.assertIn("name: apk-${{ inputs.version }}", workflow)
         self.assertIn("name: Publish the GitHub-built APK artifact", publish)
-        self.assertIn("needs: apk", publish)
+        self.assertIn("artifact_run_id:", workflow)
+        self.assertIn("needs: [runtime, apk]", publish)
         self.assertIn("runs-on: ubuntu-24.04", publish)
-        self.assertIn("sha256sum -c -", publish)
+        self.assertIn("sha256sum -c SHA256SUMS", publish)
+        self.assertIn("actions: read", publish)
+        self.assertIn("inputs.artifact_run_id", publish)
+        self.assertIn("!cancelled()", publish)
         self.assertIn("gh release upload", publish)
         self.assertNotIn("dsh-go-release-windows", publish)
 
