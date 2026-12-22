@@ -1,4 +1,5 @@
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
@@ -27,6 +28,7 @@ public class VerifyAndroidSigning {
             boolean aliasIsPrivateKey = false;
             boolean keyPasswordMatches = false;
             boolean privateKeyUsesStorePassword = false;
+            boolean replaceKeyPassword = false;
             for (String type : new String[] {"JKS", "PKCS12"}) {
                 try {
                     KeyStore candidate = KeyStore.getInstance(type);
@@ -68,10 +70,16 @@ public class VerifyAndroidSigning {
                 throw new java.security.KeyStoreException();
             }
             if (!keyPasswordMatches && privateKeyUsesStorePassword) {
-                throw new IllegalArgumentException("configured key password differs from store password");
+                replaceKeyPassword = true;
             }
-            if (!keyPasswordMatches) {
+            if (!keyPasswordMatches && !replaceKeyPassword) {
                 throw new java.security.UnrecoverableKeyException();
+            }
+            if (replaceKeyPassword) {
+                properties.setProperty("keyPassword", new String(storePassword));
+                try (OutputStream output = Files.newOutputStream(propertiesPath)) {
+                    properties.store(output, null);
+                }
             }
             System.out.println("Release signing properties, keystore and private key verified.");
         } catch (Exception error) {

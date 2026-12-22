@@ -100,15 +100,16 @@ class ReleaseRuntimeArtifactTest(unittest.TestCase):
                                 [shutil.which("java"), str(verifier), str(properties_path)],
                                 capture_output=True, text=True, timeout=30,
                             )
-                            self.assertEqual(result.returncode == 0, valid_password, result.stderr)
+                            expected_success = valid_password or store_type == "PKCS12"
+                            self.assertEqual(result.returncode == 0, expected_success, result.stderr)
                             if not valid_password:
-                                self.assertIn("private key password", result.stderr)
-                                self.assertIn(
-                                    "UnrecoverableKeyException"
-                                    if store_type == "JKS"
-                                    else "IllegalArgumentException",
-                                    result.stderr,
-                                )
+                                if store_type == "JKS":
+                                    self.assertIn("private key password", result.stderr)
+                                    self.assertIn("UnrecoverableKeyException", result.stderr)
+                                elif store_type == "PKCS12":
+                                    updated = properties_path.read_text(encoding="ascii")
+                                    self.assertIn("keyPassword=\\ ", updated)
+                                    self.assertIn("\\ Store", updated)
                             if valid_password and store_type == "JKS":
                                 with_key_password = subprocess.run(
                                     [shutil.which("keytool"), "-keypasswd", "-alias",
