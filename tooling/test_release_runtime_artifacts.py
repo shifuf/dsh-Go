@@ -55,6 +55,75 @@ class ReleaseRuntimeArtifactTest(unittest.TestCase):
         self.assertIn("command -v keytool.exe || command -v keytool", key_check)
         self.assertIn("trap 'rm -f \"$RUNNER_TEMP/release-key-check.csr\"' EXIT", key_check)
         self.assertIn("python3 -I tooling/write_java_properties.py app/android/key.properties", workflow)
+        self.assertIn("tooling/VerifyAndroidSigning.java app/android/key.properties", key_check)
+
+    @unittest.skipUnless(shutil.which("java") and shutil.which("keytool"), "JDK is required")
+    def test_signing_preflight_checks_the_configured_private_key_password(self):
+        verifier = ROOT / "tooling" / "VerifyAndroidSigning.java"
+        writer = ROOT / "tooling" / "write_java_properties.py"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            properties_path = temp_path / "key.properties"
+            for store_type in ("JKS", "PKCS12"):
+                with self.subTest(store_type=store_type):
+                    key_store = temp_path / f"release-{store_type}.jks"
+                    env = os.environ.copy()
+                    key_password = (
+                        " Store\\:Password=#! "
+                        if store_type == "PKCS12"
+                        else " Distinct\\:KeyPassword=#! "
+                    )
+                    env.update({
+                        "DSH_RELEASE_STORE_FILE": str(key_store),
+                        "DSH_RELEASE_STORE_PASSWORD": " Store\\:Password=#! ",
+                        "DSH_RELEASE_KEY_ALIAS": "release:key=alias",
+                        "DSH_RELEASE_KEY_PASSWORD": key_password,
+                    })
+                    subprocess.run(
+                        [shutil.which("keytool"), "-genkeypair", "-noprompt",
+                         "-alias", env["DSH_RELEASE_KEY_ALIAS"], "-keyalg", "RSA",
+                         "-storetype", store_type, "-keystore", str(key_store),
+                         "-storepass:env", "DSH_RELEASE_STORE_PASSWORD",
+                         "-keypass:env", "DSH_RELEASE_KEY_PASSWORD",
+                         "-dname", "CN=Release Preflight Test", "-validity", "1"],
+                        env=env, check=True, capture_output=True, timeout=30,
+                    )
+                    for valid_password in (True, False):
+                        with self.subTest(valid_password=valid_password):
+                            if not valid_password:
+                                env["DSH_RELEASE_KEY_PASSWORD"] = "Wrong private key password"
+                            subprocess.run(
+                                [sys.executable, "-I", str(writer), str(properties_path)],
+                                env=env, check=True, capture_output=True, timeout=10,
+                            )
+                            result = subprocess.run(
+                                [shutil.which("java"), str(verifier), str(properties_path)],
+                                capture_output=True, text=True, timeout=30,
+                            )
+                            self.assertEqual(result.returncode == 0, valid_password, result.stderr)
+                            if valid_password and store_type == "JKS":
+                                with_key_password = subprocess.run(
+                                    [shutil.which("keytool"), "-keypasswd", "-alias",
+                                     env["DSH_RELEASE_KEY_ALIAS"], "-keystore", str(key_store),
+                                     "-storepass:env", "DSH_RELEASE_STORE_PASSWORD",
+                                     "-keypass:env", "DSH_RELEASE_KEY_PASSWORD",
+                                     "-new", "NewSyntheticKeyPassword"],
+                                    env=env, capture_output=True, timeout=30,
+                                )
+                                self.assertEqual(with_key_password.returncode, 0)
+                            if store_type == "PKCS12" and valid_password:
+                                csr = temp_path / "ignored-key-password.csr"
+                                keytool_result = subprocess.run(
+                                    [shutil.which("keytool"), "-certreq", "-alias",
+                                     env["DSH_RELEASE_KEY_ALIAS"], "-keystore", str(key_store),
+                                     "-storepass:env", "DSH_RELEASE_STORE_PASSWORD",
+                                     "-keypass:env", "DSH_RELEASE_KEY_PASSWORD",
+                                     "-file", str(csr)],
+                                    env=env, capture_output=True, timeout=30,
+                                )
+                                self.assertEqual(keytool_result.returncode, 0)
+                            for name in ("DSH_RELEASE_STORE_PASSWORD", "DSH_RELEASE_KEY_PASSWORD"):
+                                self.assertNotIn(env[name], result.stdout + result.stderr)
 
     @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK is required")
     def test_release_properties_preserve_signing_values_with_java_load(self):
