@@ -46,6 +46,15 @@ class _NativePreview {
   void emit(Object? event) => sink!.success(event);
 }
 
+class _TakeoverPhoneChannel extends PhoneChannel {
+  _TakeoverPhoneChannel({required this.onTakeOver}) : super(preview: _events);
+
+  final Future<Map<String, Object?>> Function(int taskId) onTakeOver;
+
+  @override
+  Future<Map<String, Object?>> takeOverBackgroundTask(int taskId) => onTakeOver(taskId);
+}
+
 /// Joins actual parsed event delivery before the sequence test pumps a frame.
 /// The async completer resumes after this map forwards to the active viewer.
 class _DeliveryPhoneChannel extends PhoneChannel {
@@ -240,6 +249,58 @@ void main() {
     } finally {
       if (!ack.isCompleted) ack.complete();
       gate.cancelAck = null;
+      await _unmount(tester);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('dialog offers explicit takeover and closes after native handoff is confirmed', (tester) async {
+    final native = _NativePreview()..install();
+    final taskIds = <int>[];
+    final channel = _TakeoverPhoneChannel(onTakeOver: (taskId) async {
+      taskIds.add(taskId);
+      return {'state': 'moved', 'foregroundConfirmed': true, 'packageName': 'example.app'};
+    });
+    try {
+      await _mount(tester, channel);
+      expect(find.text(appL10n.phonePreviewTakeOver), findsOneWidget);
+      await tester.tap(find.text(appL10n.phonePreviewTakeOver));
+      await tester.pumpAndSettle();
+      expect(taskIds, [7]);
+      expect(find.byType(PhoneBackgroundPreviewDialog), findsNothing);
+    } finally {
+      await _unmount(tester);
+    }
+    expect(native.calls, ['listen', 'cancel']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('failed native handoff keeps the preview open and allows another attempt', (tester) async {
+    var attempts = 0;
+    final channel = _TakeoverPhoneChannel(onTakeOver: (taskId) async {
+      expect(taskId, 7);
+      attempts++;
+      return attempts == 1
+          ? {'state': 'notMoved', 'foregroundConfirmed': false}
+          : {'state': 'moved', 'foregroundConfirmed': true, 'packageName': 'example.app'};
+    });
+    try {
+      _resume(tester);
+      await tester.pumpWidget(goldenApp(
+        brightness: Brightness.light,
+        home: Scaffold(body: PhoneBackgroundPreviewDialog(channel: channel, taskId: 7)),
+      ));
+      await _flush(tester);
+      await tester.tap(find.text(appL10n.phonePreviewTakeOver));
+      await tester.pumpAndSettle();
+      expect(find.byType(PhoneBackgroundPreviewDialog), findsOneWidget);
+      expect(find.text(appL10n.phonePreviewTakeOverFailed), findsOneWidget);
+
+      await tester.tap(find.text(appL10n.phonePreviewTakeOver));
+      await tester.pumpAndSettle();
+      expect(attempts, 2);
+      expect(find.byType(PhoneBackgroundPreviewDialog), findsNothing);
+    } finally {
       await _unmount(tester);
     }
     expect(tester.takeException(), isNull);

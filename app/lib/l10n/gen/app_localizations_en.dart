@@ -21887,6 +21887,15 @@ class L10nEn extends L10n {
   String get phonePreviewWaiting => 'Waiting for a new background frame';
 
   @override
+  String get phonePreviewTakeOver => 'Take over on main screen';
+
+  @override
+  String get phonePreviewTakingOver => 'Taking over…';
+
+  @override
+  String get phonePreviewTakeOverFailed => 'Could not confirm the app on the main screen.';
+
+  @override
   String get phoneViewportTitle => 'Background viewport';
 
   @override

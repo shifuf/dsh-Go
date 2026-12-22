@@ -280,6 +280,8 @@ class FakePhoneNative {
       case 'setEnabled':
         if (accept) status = {...status, 'enabled': args['enabled']};
         return accept;
+      case 'takeOverBackgroundTask':
+        return results[call.method] ?? {'state': 'notMoved', 'reason': 'displayUnavailable'};
       case 'openAccessibilitySettings' || 'openAppDetails' || 'stopTask' || 'resumeTask':
         return true;
       case 'retryTaskCleanup':

@@ -22711,6 +22711,15 @@ class L10nRu extends L10n {
   String get phonePreviewWaiting => 'Ожидание нового кадра с фонового экрана';
 
   @override
+  String get phonePreviewTakeOver => 'Перейти на главный экран';
+
+  @override
+  String get phonePreviewTakingOver => 'Передача управления…';
+
+  @override
+  String get phonePreviewTakeOverFailed => 'Не удалось подтвердить переход приложения на главный экран.';
+
+  @override
   String get phoneViewportTitle => 'Ориентация фонового экрана';
 
   @override

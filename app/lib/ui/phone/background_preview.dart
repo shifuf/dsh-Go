@@ -71,6 +71,7 @@ class _PhoneBackgroundPreviewDialogState extends State<PhoneBackgroundPreviewDia
   ui.Image? _image;
   PhonePreviewFrame? _pending;
   bool _decoding = false;
+  bool _takingOver = false;
 
   @override
   void initState() {
@@ -165,6 +166,19 @@ class _PhoneBackgroundPreviewDialogState extends State<PhoneBackgroundPreviewDia
     unawaited(_decodeLatest());
   }
 
+  Future<void> _takeOver() async {
+    if (_takingOver) return;
+    setState(() => _takingOver = true);
+    final reply = await widget.channel.takeOverBackgroundTask(widget.taskId);
+    if (!mounted) return;
+    if (reply['state'] == 'moved' && reply['foregroundConfirmed'] == true) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() => _takingOver = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.phonePreviewTakeOverFailed)));
+  }
+
   Future<void> _decodeLatest() async {
     if (_decoding) return;
     _decoding = true;
@@ -236,7 +250,13 @@ class _PhoneBackgroundPreviewDialogState extends State<PhoneBackgroundPreviewDia
                 }, textAlign: TextAlign.center),
               ),
       ),
-      actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(l10n.commonClose))],
+      actions: [
+        TextButton(onPressed: _takingOver ? null : () => Navigator.of(context).pop(), child: Text(l10n.commonClose)),
+        FilledButton(
+          onPressed: _takingOver ? null : _takeOver,
+          child: Text(_takingOver ? l10n.phonePreviewTakingOver : l10n.phonePreviewTakeOver),
+        ),
+      ],
     );
   }
 }

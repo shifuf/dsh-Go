@@ -1423,6 +1423,17 @@ class PhoneChannel {
 
   Future<bool> setBackgroundPreview(bool enabled) => _bool('setBackgroundPreview', {'enabled': enabled});
 
+  Future<Map<String, Object?>> takeOverBackgroundTask(int taskId) async {
+    try {
+      return await _methods.invokeMapMethod<String, Object?>('takeOverBackgroundTask', {'taskId': taskId}) ??
+          const <String, Object?>{'state': 'notMoved', 'reason': 'displayUnavailable'};
+    } on MissingPluginException {
+      return const <String, Object?>{'state': 'notMoved', 'reason': 'displayUnavailable'};
+    } on PlatformException catch (error) {
+      return <String, Object?>{'state': 'notMoved', 'reason': error.message ?? error.code};
+    }
+  }
+
   /// One App viewer at a time. Cancellation completes after the native ACK.
   Stream<PhonePreviewFrame?> previewFrames(int taskId) {
     final messenger = _preview.binaryMessenger;

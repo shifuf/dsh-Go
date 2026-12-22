@@ -38627,6 +38627,24 @@ abstract class L10n {
   /// **'等待后台屏的新画面'**
   String get phonePreviewWaiting;
 
+  /// No description provided for @phonePreviewTakeOver.
+  ///
+  /// In zh, this message translates to:
+  /// **'接管到主屏'**
+  String get phonePreviewTakeOver;
+
+  /// No description provided for @phonePreviewTakingOver.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在接管…'**
+  String get phonePreviewTakingOver;
+
+  /// No description provided for @phonePreviewTakeOverFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'接管失败，后台应用仍未确认到达主屏。'**
+  String get phonePreviewTakeOverFailed;
+
   /// No description provided for @phoneViewportTitle.
   ///
   /// In zh, this message translates to:

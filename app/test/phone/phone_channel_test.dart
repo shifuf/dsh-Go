@@ -11,6 +11,25 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final channel = PhoneChannel();
 
+  test('background takeover carries the selected task and reports native confirmation', () async {
+    final native = FakePhoneNative()..install();
+    native.results['takeOverBackgroundTask'] = {
+      'state': 'moved',
+      'foregroundConfirmed': true,
+      'packageName': 'example.app',
+    };
+
+    final reply = await channel.takeOverBackgroundTask(41);
+
+    expect(reply, {
+      'state': 'moved',
+      'foregroundConfirmed': true,
+      'packageName': 'example.app',
+    });
+    expect(native.calls.last.method, 'takeOverBackgroundTask');
+    expect(native.calls.last.arguments, {'taskId': 41});
+  });
+
   test('status revision distinguishes absent metadata from malformed native snapshots', () {
     expect(PhoneStatus.fromMap({}).statusRevisionPresent, isFalse);
     for (final value in <Object?>[null, true, '1', 1.0, 0, -1]) {

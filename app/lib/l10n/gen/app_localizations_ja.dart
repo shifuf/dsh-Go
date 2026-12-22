@@ -20982,6 +20982,15 @@ class L10nJa extends L10n {
   String get phonePreviewWaiting => 'バックグラウンド画面の新しい映像を待機中';
 
   @override
+  String get phonePreviewTakeOver => 'メイン画面で操作する';
+
+  @override
+  String get phonePreviewTakingOver => '移動しています…';
+
+  @override
+  String get phonePreviewTakeOverFailed => 'アプリがメイン画面に移動したことを確認できませんでした。';
+
+  @override
   String get phoneViewportTitle => 'バックグラウンド画面の向き';
 
   @override

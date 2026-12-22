@@ -20922,6 +20922,15 @@ class L10nZh extends L10n {
   String get phonePreviewWaiting => '等待后台屏的新画面';
 
   @override
+  String get phonePreviewTakeOver => '接管到主屏';
+
+  @override
+  String get phonePreviewTakingOver => '正在接管…';
+
+  @override
+  String get phonePreviewTakeOverFailed => '接管失败，后台应用仍未确认到达主屏。';
+
+  @override
   String get phoneViewportTitle => '后台视口';
 
   @override

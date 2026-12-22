@@ -22155,6 +22155,15 @@ class L10nEs extends L10n {
   String get phonePreviewWaiting => 'Esperando un nuevo fotograma de la pantalla en segundo plano';
 
   @override
+  String get phonePreviewTakeOver => 'Tomar el control en la pantalla principal';
+
+  @override
+  String get phonePreviewTakingOver => 'Tomando el control…';
+
+  @override
+  String get phonePreviewTakeOverFailed => 'No se pudo confirmar la aplicación en la pantalla principal.';
+
+  @override
   String get phoneViewportTitle => 'Orientación de pantalla en segundo plano';
 
   @override

@@ -21018,6 +21018,15 @@ class L10nKo extends L10n {
   String get phonePreviewWaiting => '백그라운드 화면의 새 프레임을 기다리는 중이에요';
 
   @override
+  String get phonePreviewTakeOver => '메인 화면에서 직접 조작';
+
+  @override
+  String get phonePreviewTakingOver => '메인 화면으로 이동 중…';
+
+  @override
+  String get phonePreviewTakeOverFailed => '앱이 메인 화면으로 이동했는지 확인할 수 없어요.';
+
+  @override
   String get phoneViewportTitle => '백그라운드 뷰포트';
 
   @override

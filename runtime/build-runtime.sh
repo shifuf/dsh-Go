@@ -92,7 +92,7 @@ declare -A PIN=(
 
 log() { printf '\033[1;34m[runtime %s]\033[0m %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
 die() { printf '\033[1;31m[runtime] error:\033[0m %s\n' "$*" >&2; exit 1; }
-sha256() { sha256sum "$1" | cut -d' ' -f1; }
+sha256() { sha256sum < "$1" | cut -d' ' -f1 | tr -d '\r'; }
 
 case "$RUNTIME_LAYERS" in 0|1) ;; *) die "RUNTIME_LAYERS must be 0 or 1" ;; esac
 
