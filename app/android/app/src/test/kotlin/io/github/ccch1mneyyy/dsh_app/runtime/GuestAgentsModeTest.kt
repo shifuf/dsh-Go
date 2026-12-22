@@ -27,10 +27,13 @@ class GuestAgentsModeTest {
             val root = kotlin.io.path.createTempDirectory("agents-apk").toFile()
             try {
                 GuestSetup.writeAgentsMd(root, phoneStorage = true, phoneControl = true, nativeLocale = locale)
-                val install = File(root, "root/.dsh/AGENTS.md").readLines().single { it.contains("`pm install`") }
+                val install = File(root, "root/.dsh/AGENTS.md").readLines().single {
+                    it.contains("`mcp__phone__shell`") && it.contains("pm install")
+                }
                 assertTrue(install.contains("`mcp__phone__shell`"))
                 assertTrue(install.contains("`timeoutMs`"))
-                assertTrue(install.contains("/sdcard/Download/"))
+                if (locale == "en") assertTrue(install, install.contains("full absolute path"))
+                else assertTrue(install, install.contains("绝对路径传入本机 APK"))
             } finally { root.deleteRecursively() }
         }
     }
