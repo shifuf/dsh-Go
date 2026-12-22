@@ -27,6 +27,22 @@ class ReleaseRuntimeArtifactTest(unittest.TestCase):
         self.assertIn("cat \"$parts\"/rootfs-arm64-v8a.tar.xz.part[0-3][0-9] > \"$rootfs\"", workflow)
         self.assertIn("$ROOT/tooling/check_runtime_bundle.py", (ROOT / "tooling" / "build-apk.sh").read_text(encoding="utf-8"))
 
+    def test_signing_key_is_verified_before_runtime_download_or_flutter_build(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        materialize = workflow.index("- name: Materialize the signing key")
+        preflight = workflow.index("- name: Verify the release signing key")
+        download = workflow.index("- name: Download the non-rootfs runtime files")
+        build = workflow.index("- name: Build the signed arm64 APK")
+        self.assertLess(materialize, preflight)
+        self.assertLess(preflight, download)
+        self.assertLess(download, build)
+        key_check = workflow[preflight:download]
+        self.assertIn("-storepass:env STORE_PASSWORD", key_check)
+        self.assertIn("-keypass:env KEY_PASSWORD", key_check)
+        self.assertIn("-certreq", key_check)
+        self.assertIn("command -v keytool.exe || command -v keytool", key_check)
+        self.assertIn("trap 'rm -f \"$RUNNER_TEMP/release-key-check.csr\"' EXIT", key_check)
+
     def test_reassembly_preserves_every_source_byte(self):
         content = bytes(range(251)) * 1000
         with tempfile.TemporaryDirectory() as temp_dir:

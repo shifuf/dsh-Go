@@ -214,6 +214,32 @@ jobs:
           umask 022
           echo "Signed with key alias $KEY_ALIAS"
 
+      - name: Verify the release signing key
+        env:
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${STORE_PASSWORD:?missing ANDROID_KEYSTORE_PASSWORD}"
+          : "${KEY_ALIAS:?missing ANDROID_KEY_ALIAS}"
+          : "${KEY_PASSWORD:?missing ANDROID_KEY_PASSWORD}"
+          store="$(cygpath -u "$RUNNER_TEMP/release.jks")"
+          tool="$(command -v keytool.exe || command -v keytool)"
+          trap 'rm -f "$RUNNER_TEMP/release-key-check.csr"' EXIT
+          "$tool" -list -keystore "$store" -storepass:env STORE_PASSWORD >/dev/null 2>&1 || {
+            echo 'Release keystore verification failed before APK compilation.' >&2
+            exit 1
+          }
+          "$tool" -certreq -alias "$KEY_ALIAS" -keystore "$store" \
+            -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD \
+            -file "$RUNNER_TEMP/release-key-check.csr" >/dev/null 2>&1 || {
+            echo 'Release private-key verification failed before APK compilation.' >&2
+            exit 1
+          }
+          rm -f "$RUNNER_TEMP/release-key-check.csr"
+          echo 'Release signing keystore and private key verified.'
+
       - name: Download the non-rootfs runtime files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
