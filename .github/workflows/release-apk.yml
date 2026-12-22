@@ -144,9 +144,9 @@ jobs:
           : "${STORE_PASSWORD:?missing ANDROID_KEYSTORE_PASSWORD}"
           : "${KEY_ALIAS:?missing ANDROID_KEY_ALIAS}"
           : "${KEY_PASSWORD:?missing ANDROID_KEY_PASSWORD}"
-          store="$RUNNER_TEMP/release.jks"
+          store="$(cygpath -am "$RUNNER_TEMP/release.jks")"
           umask 077
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$store"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           cat > app/android/key.properties <<EOF
           storeFile=$store
           storePassword=$STORE_PASSWORD
