@@ -8,6 +8,21 @@ internal object RootShell {
     private const val MAX_OUTPUT = 8_000
     private const val MAX_FILE_BYTES = 1_000_000
 
+    fun isLocalApkInstall(args: Args): Boolean {
+        if (!args.onlyKeys("command", "timeoutMs")) return false
+        val words = args.str("command")?.trim()?.split(Regex("[ \t]+")) ?: return false
+        return when {
+            words.size == 4 && words[0] == "pm" && words[1] == "install" && words[2] == "-r" ->
+                localApkPath(words[3])
+            words.size == 3 && words[0] == "pm" && words[1] == "install" -> localApkPath(words[2])
+            else -> false
+        }
+    }
+
+    private fun localApkPath(path: String) =
+        path.startsWith("/sdcard/Download/DSH-Go/") &&
+            path.removePrefix("/sdcard/Download/DSH-Go/").matches(Regex("[A-Za-z0-9][A-Za-z0-9._+-]*\\.apk", RegexOption.IGNORE_CASE))
+
     data class Result(val text: String, val error: Boolean = false, val summary: String, val decision: String? = null)
 
     fun run(env: PhoneEnv, a: Args): Result {

@@ -1,6 +1,12 @@
+import os
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+from tooling.write_java_properties import escape_property
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -8,6 +14,12 @@ WORKFLOW = ROOT / ".github" / "workflows" / "release-apk.yml"
 
 
 class ReleaseRuntimeArtifactTest(unittest.TestCase):
+    def test_java_property_escapes_control_characters_and_unicode(self):
+        self.assertEqual(
+            escape_property(" \\=:#!!\t\n\r\f\x01中文🌱"),
+            r"\ \\\=\:\#\!\!\t\n\r\f\u0001\u4e2d\u6587\ud83c\udf31",
+        )
+
     def test_linux_uploads_base_runtime_and_four_ordered_rootfs_parts(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("name: release-runtime-arm64-base", workflow)
@@ -42,6 +54,86 @@ class ReleaseRuntimeArtifactTest(unittest.TestCase):
         self.assertIn("-certreq", key_check)
         self.assertIn("command -v keytool.exe || command -v keytool", key_check)
         self.assertIn("trap 'rm -f \"$RUNNER_TEMP/release-key-check.csr\"' EXIT", key_check)
+        self.assertIn("python3 -I tooling/write_java_properties.py app/android/key.properties", workflow)
+
+    @unittest.skipUnless(shutil.which("javac") and shutil.which("java"), "JDK is required")
+    def test_release_properties_preserve_signing_values_with_java_load(self):
+        keytool = Path(shutil.which("javac")).with_name("keytool.exe")
+        if not keytool.exists():
+            keytool = Path(shutil.which("javac")).with_name("keytool")
+        script = ROOT / "tooling" / "write_java_properties.py"
+        java_source = """import java.io.FileInputStream;
+import java.security.KeyStore;
+import java.util.Properties;
+
+public class KeyPropertiesProbe {
+    public static void main(String[] args) throws Exception {
+        Properties properties = new Properties();
+        try (FileInputStream input = new FileInputStream(args[1])) {
+            properties.load(input);
+        }
+        if (!System.getenv("DSH_RELEASE_STORE_PASSWORD").equals(properties.getProperty("storePassword"))) {
+            throw new AssertionError("store password changed during Properties.load");
+        }
+        if (!System.getenv("DSH_RELEASE_KEY_PASSWORD").equals(properties.getProperty("keyPassword"))) {
+            throw new AssertionError("key password changed during Properties.load");
+        }
+        if (!System.getenv("DSH_RELEASE_KEY_ALIAS").equals(properties.getProperty("keyAlias"))) {
+            throw new AssertionError("key alias changed during Properties.load");
+        }
+        KeyStore keyStore = KeyStore.getInstance("JKS");
+        try (FileInputStream input = new FileInputStream(properties.getProperty("storeFile"))) {
+            keyStore.load(input, properties.getProperty("storePassword").toCharArray());
+        }
+        if (keyStore.getKey(properties.getProperty("keyAlias"), properties.getProperty("keyPassword").toCharArray()) == null) {
+            throw new AssertionError("private key could not be decrypted");
+        }
+    }
+}
+"""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            key_store = temp_path / "release.jks"
+            properties_path = temp_path / "key.properties"
+            java_file = temp_path / "KeyPropertiesProbe.java"
+            env = os.environ.copy()
+            env.update({
+                "DSH_RELEASE_STORE_FILE": str(key_store),
+                "DSH_RELEASE_STORE_PASSWORD": " Store\\:Password=#! ",
+                "DSH_RELEASE_KEY_ALIAS": "release:key=alias",
+                "DSH_RELEASE_KEY_PASSWORD": " Key\\:Password=#! ",
+            })
+            subprocess.run(
+                [str(keytool), "-genkeypair", "-noprompt", "-alias", env["DSH_RELEASE_KEY_ALIAS"],
+                 "-keyalg", "RSA", "-storetype", "JKS", "-keystore", str(key_store),
+                 "-storepass:env", "DSH_RELEASE_STORE_PASSWORD",
+                 "-keypass:env", "DSH_RELEASE_KEY_PASSWORD", "-dname", "CN=Release Properties Test", "-validity", "1"],
+                env=env,
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+            java_file.write_text(java_source, encoding="utf-8")
+            subprocess.run(
+                [shutil.which("javac"), str(java_file)],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+            subprocess.run(
+                [sys.executable, "-I", str(script), str(properties_path)],
+                env=env,
+                check=True,
+                capture_output=True,
+                timeout=10,
+            )
+            subprocess.run(
+                [shutil.which("java"), "-cp", str(temp_path), "KeyPropertiesProbe", str(key_store), str(properties_path)],
+                env=env,
+                check=True,
+                capture_output=True,
+                timeout=20,
+            )
 
     def test_reassembly_preserves_every_source_byte(self):
         content = bytes(range(251)) * 1000

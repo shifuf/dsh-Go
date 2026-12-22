@@ -30,6 +30,7 @@ class GuestAgentsModeTest {
                 val install = File(root, "root/.dsh/AGENTS.md").readLines().single { it.contains("`pm install`") }
                 assertTrue(install.contains("`mcp__phone__shell`"))
                 assertTrue(install.contains("`timeoutMs`"))
+                assertTrue(install.contains("/sdcard/Download/"))
             } finally { root.deleteRecursively() }
         }
     }

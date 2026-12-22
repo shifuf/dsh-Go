@@ -1790,7 +1790,7 @@ class PhoneCore(
                         selectedApp: AppEntry? = null, completion: PlanCallCompletion? = null,
                         exactOpenPackage: Boolean = false): Either<Out, PreparedCall> {
         if (!current(owner)) return Either.Left(stoppedOut(name))
-        if (name == PhoneToolCatalog.SHELL && env.preferBackground())
+        if (name == PhoneToolCatalog.SHELL && env.preferBackground() && !RootShell.isLocalApkInstall(a))
             return Either.Left(Out(VIRTUAL_ONLY, error = true, decision = "refused:main"))
         if (name == PhoneToolCatalog.RUN || name in LITERAL_TOOLS && a.provided(literalParameter(name))) {
             val plan = try { parseRuntimePlan(name, a, owner, completion) } catch (e: PlanParseException) {

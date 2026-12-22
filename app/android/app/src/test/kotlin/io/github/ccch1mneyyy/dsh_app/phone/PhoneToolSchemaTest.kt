@@ -77,6 +77,29 @@ class PhoneToolSchemaTest {
         assertEquals(ShellVerdict.Allow, ShellGuard.judge(ShellMode.FULL, "pwd", emptySet()))
     }
 
+    @Test fun dndRootShellExceptionRecognizesOnlyDirectDownloadApkInstall() {
+        for (command in listOf(
+            "pm install /sdcard/Download/DSH-Go/app.apk",
+            "pm install -r /sdcard/Download/DSH-Go/dsh-go-2.2.0.apk",
+        )) {
+            assertTrue(command, RootShell.isLocalApkInstall(Args(mapOf("command" to command))))
+        }
+        for (command in listOf(
+            "id",
+            "pm install -r /sdcard/Download/app.apk",
+            "pm install -r /sdcard/Download/DSH-Go/../app.apk",
+            "pm install -r /sdcard/Download/DSH-Go/app.apk && pm clear example.app",
+            "pm install --user 0 /sdcard/Download/DSH-Go/app.apk",
+            "pm\ninstall\n-r\n/sdcard/Download/DSH-Go/app.apk",
+            "pm uninstall example.app",
+            "pm install -r /sdcard/YunFanLocal/app.apk",
+        )) {
+            assertFalse(command, RootShell.isLocalApkInstall(Args(mapOf("command" to command))))
+        }
+        assertFalse(RootShell.isLocalApkInstall(Args(mapOf(
+            "command" to "pm install /sdcard/Download/DSH-Go/app.apk", "other" to true))))
+    }
+
     @Test fun advancedModeLocksPackageManagementEvenWhenPmIsSelected() {
         val verdict = ShellGuard.judge(ShellMode.SAFE, "pm install /data/local/tmp/app.apk", setOf("pm"))
         assertTrue(verdict is ShellVerdict.Deny && verdict.reason.contains("包管理"))

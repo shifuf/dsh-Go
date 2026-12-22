@@ -205,12 +205,11 @@ jobs:
           store="$(cygpath -am "$RUNNER_TEMP/release.jks")"
           umask 077
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-          cat > app/android/key.properties <<EOF
-          storeFile=$store
-          storePassword=$STORE_PASSWORD
-          keyAlias=$KEY_ALIAS
-          keyPassword=$KEY_PASSWORD
-          EOF
+          export DSH_RELEASE_STORE_FILE="$store"
+          export DSH_RELEASE_STORE_PASSWORD="$STORE_PASSWORD"
+          export DSH_RELEASE_KEY_ALIAS="$KEY_ALIAS"
+          export DSH_RELEASE_KEY_PASSWORD="$KEY_PASSWORD"
+          python3 -I tooling/write_java_properties.py app/android/key.properties
           umask 022
           echo "Signed with key alias $KEY_ALIAS"
 

@@ -104,6 +104,19 @@ class PhoneDisplayExecutionTest {
         assertFalse(rootRunnerReached)
     }
 
+    @Test fun dndAllowsOnlyDirectDownloadApkInstallToReachRootShellPolicy() {
+        val task = PhoneTasks()
+        var rootShellReached = false
+        val core = core(task, preferBackground = true) { rootShellReached = true }
+
+        val output = core.call(PhoneToolCatalog.SHELL,
+            mapOf("command" to "pm install -r /sdcard/Download/DSH-Go/dsh-go-2.2.0.apk"))
+
+        assertTrue(output.isError)
+        assertFalse(output.text.contains("不打扰模式"))
+        assertTrue("the scoped install should reach the existing terminal permission check", rootShellReached)
+    }
+
     @Test fun abandonedBodyCannotCaptureNewASerialAtFirstSay() {
         val a = PhoneTasks(); val b = PhoneTasks()
         val cbOwner = (b.begin() as PhoneTasks.Begin.Go).owner
