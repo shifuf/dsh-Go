@@ -1,0 +1,124 @@
+name: Attach Built APK to Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Completed Release APK workflow run ID
+        required: true
+        type: string
+      version:
+        description: Existing GitHub Release version without the v prefix
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  attach:
+    name: Attach the completed GitHub-built APK
+    runs-on: [self-hosted, dsh-go-release-windows]
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@900d3efab7e00b4b81ae779c1b34c5e5224218a4 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download the APK artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apk-${{ inputs.version }}
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: release-artifact
+
+      - name: Verify the APK and source workflow run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ inputs.run_id }}
+          VERSION_NAME: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          python3 -I - "$RUN_ID" "$VERSION_NAME" <<'PY'
+          import hashlib
+          import json
+          import os
+          import sys
+          import urllib.request
+          from pathlib import Path
+
+          run_id, version = sys.argv[1:]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          directory = Path("release-artifact")
+          apk = directory / ("dsh-go-" + version + "-arm64.apk")
+          checksums = directory / "SHA256SUMS"
+          if not apk.is_file() or not checksums.is_file():
+              raise SystemExit("Artifact is missing the release APK or SHA256SUMS")
+          expected = next(
+              (line.split()[0] for line in checksums.read_text(encoding="utf-8").splitlines()
+               if line.endswith(apk.name)),
+              None,
+          )
+          if expected is None:
+              raise SystemExit("SHA256SUMS does not name the release APK")
+          with apk.open("rb") as stream:
+              digest = hashlib.file_digest(stream, "sha256").hexdigest()
+          if digest != expected:
+              raise SystemExit("Release APK does not match SHA256SUMS")
+
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+              "User-Agent": "dsh-go-release",
+          }
+          def get(path):
+              request = urllib.request.Request("https://api.github.com" + path, headers=headers)
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  return json.load(response)
+
+          run = get("/repos/" + repo + "/actions/runs/" + run_id)
+          jobs = get("/repos/" + repo + "/actions/runs/" + run_id + "/jobs")["jobs"]
+          upload_failed = any(
+              step.get("name") == "Attach them to the release" and step.get("conclusion") == "failure"
+              for job in jobs for step in job["steps"]
+          )
+          if run.get("status") != "completed" or run.get("conclusion") != "failure" or not upload_failed:
+              raise SystemExit("Source run did not fail in the Release APK attachment step")
+          release = get("/repos/" + repo + "/releases/tags/v" + version)
+          if release.get("target_commitish") != run.get("head_sha"):
+              raise SystemExit("Release target does not match the GitHub APK build")
+          print("Verified " + apk.name + ": " + str(apk.stat().st_size) + " bytes, SHA-256 " + digest)
+          PY
+
+      - name: Attach the GitHub artifact to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_NAME: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          release_tag="v$VERSION_NAME"
+          release_apk="dsh-go-$VERSION_NAME-arm64.apk"
+          release_assets="$(gh release view "$release_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+          for asset in "$release_apk" SHA256SUMS update.json; do
+            if grep -Fxq "$asset" <<<"$release_assets"; then
+              gh release delete-asset "$release_tag" "$asset" --yes --repo "$GITHUB_REPOSITORY"
+            fi
+          done
+          export NO_PROXY="${NO_PROXY:+$NO_PROXY,}uploads.github.com"
+          export no_proxy="$NO_PROXY"
+          gh release upload "$release_tag" \
+            "release-artifact/$release_apk" \
+            release-artifact/SHA256SUMS \
+            release-artifact/update.json \
+            --repo "$GITHUB_REPOSITORY"
+
+      - name: Remove files containing GitHub credentials
+        if: always()
+        run: rm -rf release-artifact
+
