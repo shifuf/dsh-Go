@@ -92,11 +92,11 @@ declare -A PIN=(
 
 log() { printf '\033[1;34m[runtime %s]\033[0m %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
 die() { printf '\033[1;31m[runtime] error:\033[0m %s\n' "$*" >&2; exit 1; }
-sha256() { sha256sum < "$1" | cut -d' ' -f1 | tr -d '\r'; }
+sha256() { python3 -I -c 'import hashlib,sys; print(hashlib.file_digest(open(sys.argv[1], "rb"), "sha256").hexdigest())' "$1"; }
 
 case "$RUNTIME_LAYERS" in 0|1) ;; *) die "RUNTIME_LAYERS must be 0 or 1" ;; esac
 
-for tool in curl sha256sum python3 tar xz; do
+for tool in curl python3 tar xz; do
   command -v "$tool" >/dev/null || die "missing host tool: $tool"
 done
 
