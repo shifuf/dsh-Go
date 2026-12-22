@@ -352,6 +352,8 @@ jobs:
           assets+=("$OUT/SHA256SUMS")
           gh release view "v$VERSION_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create "v$VERSION_NAME" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "DSH Go $VERSION_NAME" --generate-notes
+          export NO_PROXY="${NO_PROXY:+$NO_PROXY,}uploads.github.com"
+          export no_proxy="$NO_PROXY"
           gh release upload "v$VERSION_NAME" \
             "${assets[@]}" \
             "$OUT/update.json" --clobber --repo "$GITHUB_REPOSITORY"
