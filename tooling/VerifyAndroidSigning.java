@@ -19,24 +19,59 @@ public class VerifyAndroidSigning {
                 storePath = propertiesPath.getParent().resolve("app").resolve(storePath);
             }
             stage = "private key";
+            String alias = properties.getProperty("keyAlias");
             char[] keyPassword = properties.getProperty("keyPassword").toCharArray();
-            KeyStore keyStore = null;
+            char[] storePassword = properties.getProperty("storePassword").toCharArray();
+            boolean keystoreLoaded = false;
+            boolean aliasExists = false;
+            boolean aliasIsPrivateKey = false;
+            boolean keyPasswordMatches = false;
+            boolean privateKeyUsesStorePassword = false;
             for (String type : new String[] {"JKS", "PKCS12"}) {
                 try {
                     KeyStore candidate = KeyStore.getInstance(type);
                     try (InputStream input = Files.newInputStream(storePath)) {
-                        candidate.load(input, properties.getProperty("storePassword").toCharArray());
+                        candidate.load(input, storePassword);
                     }
-                    if (candidate.getKey(properties.getProperty("keyAlias"), keyPassword) instanceof PrivateKey) {
-                        keyStore = candidate;
-                        break;
+                    keystoreLoaded = true;
+                    aliasExists |= candidate.containsAlias(alias);
+                    if (candidate.isKeyEntry(alias)) {
+                        aliasIsPrivateKey = true;
+                        try {
+                            keyPasswordMatches |= candidate.getKey(alias, keyPassword) instanceof PrivateKey;
+                        } catch (Exception ignored) {
+                            // Check whether the key uses the keystore password for a precise diagnostic.
+                        }
+                        if (!keyPasswordMatches) {
+                            try {
+                                privateKeyUsesStorePassword |= candidate.getKey(alias, storePassword) instanceof PrivateKey;
+                            } catch (Exception ignored) {
+                                // The configured alias may use a third password.
+                            }
+                        }
                     }
                 } catch (Exception ignored) {
                     // Probe the other Android-supported keystore format without exposing key material.
                 }
             }
-            if (keyStore == null) {
-                throw new IllegalStateException();
+            stage = "private key password";
+            if (!keystoreLoaded) {
+                stage = "keystore password";
+                throw new java.security.KeyStoreException();
+            }
+            if (!aliasExists) {
+                stage = "configured alias";
+                throw new java.security.KeyStoreException();
+            }
+            if (!aliasIsPrivateKey) {
+                stage = "configured alias private key";
+                throw new java.security.KeyStoreException();
+            }
+            if (!keyPasswordMatches && privateKeyUsesStorePassword) {
+                throw new IllegalArgumentException("configured key password differs from store password");
+            }
+            if (!keyPasswordMatches) {
+                throw new java.security.UnrecoverableKeyException();
             }
             System.out.println("Release signing properties, keystore and private key verified.");
         } catch (Exception error) {

@@ -101,6 +101,14 @@ class ReleaseRuntimeArtifactTest(unittest.TestCase):
                                 capture_output=True, text=True, timeout=30,
                             )
                             self.assertEqual(result.returncode == 0, valid_password, result.stderr)
+                            if not valid_password:
+                                self.assertIn("private key password", result.stderr)
+                                self.assertIn(
+                                    "UnrecoverableKeyException"
+                                    if store_type == "JKS"
+                                    else "IllegalArgumentException",
+                                    result.stderr,
+                                )
                             if valid_password and store_type == "JKS":
                                 with_key_password = subprocess.run(
                                     [shutil.which("keytool"), "-keypasswd", "-alias",
