@@ -134,6 +134,9 @@ class PrivilegedDisplayCore internal constructor(
     private val rootTasksMethod by lazy {
         Class.forName("android.app.IActivityTaskManager").getMethod("getAllRootTaskInfosOnDisplay", Int::class.javaPrimitiveType)
     }
+    private val focusTaskMethod by lazy {
+        Class.forName("android.app.IActivityTaskManager").getMethod("setFocusedTask", Int::class.javaPrimitiveType)
+    }
     private val removeTaskMethod by lazy {
         runCatching {
             Class.forName("android.app.IActivityTaskManager").getMethod("removeTask", Int::class.javaPrimitiveType)
@@ -561,40 +564,48 @@ class PrivilegedDisplayCore internal constructor(
     }
 
     private fun handoffToMain(response: Bundle) {
+        val confirmationDeadline = SystemClock.uptimeMillis() + 1500
         val source = display?.display
         val result = if (source == null || source.displayId <= Display.DEFAULT_DISPLAY || !source.isValid ||
             displayApiReleased || Build.VERSION.SDK_INT < 34 || isKeyguardLocked())
             handoff.unavailable()
         else handoff.transfer(
-            current = { handoffRoot(source.displayId) },
-            move = { task ->
-                try {
-                    Class.forName("android.app.IActivityTaskManager")
-                        .getMethod("moveRootTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-                        .invoke(taskManager, task.id, Display.DEFAULT_DISPLAY)
-                    true
-                } catch (e: InvocationTargetException) {
-                    if (e.cause is SecurityException) false else throw e
-                } catch (_: ReflectiveOperationException) { false }
-                catch (_: SecurityException) { false }
-            },
-            onMain = { task ->
-                val match = rootTaskInfos(Display.DEFAULT_DISPLAY, allowRemoved = false).singleOrNull { row ->
-                    rootTaskInfoType.getField("displayId").getInt(row) == Display.DEFAULT_DISPLAY &&
-                        rootTaskInfoType.getField("taskId").getInt(row) == task.id &&
-                        rootTaskInfoType.getField("userId").getInt(row) == task.user &&
-                        rootTaskInfoType.getField("token").get(row) == task.token
-                }
-                if (match == null) null else {
-                    val focused = runCatching { readGlobalFocus() }.getOrNull()
-                    val pkg = (rootTaskInfoType.getField("topActivity").get(match) as? ComponentName)?.packageName
-                    val onTop = handoffRootIsLeaf(match, task.id, task.user) &&
-                        focused?.display == Display.DEFAULT_DISPLAY && focused.task == task.id &&
-                        rootTaskInfoType.getField("isVisible").getBoolean(match) &&
-                        rootTaskInfoType.getField("isFocused").getBoolean(match)
-                    BackgroundTaskHandoff(HandoffMoveState.MOVED, pkg?.takeIf { onTop && it == task.packageName })
-                }
-            })
+                current = { handoffRoot(source.displayId) },
+                move = { task ->
+                    try {
+                        Class.forName("android.app.IActivityTaskManager")
+                            .getMethod("moveRootTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                            .invoke(taskManager, task.id, Display.DEFAULT_DISPLAY)
+                        runCatching { focusTaskMethod.invoke(taskManager, task.id) }
+                        true
+                    } catch (e: InvocationTargetException) {
+                        if (e.cause is SecurityException) false else throw e
+                    } catch (_: ReflectiveOperationException) { false }
+                    catch (_: SecurityException) { false }
+                },
+                onMain = { task ->
+                    fun confirmation(root: OwnedTaskHandoff.Root): BackgroundTaskHandoff? {
+                        val match = rootTaskInfos(Display.DEFAULT_DISPLAY, allowRemoved = false).singleOrNull { row ->
+                            rootTaskInfoType.getField("displayId").getInt(row) == Display.DEFAULT_DISPLAY &&
+                                rootTaskInfoType.getField("taskId").getInt(row) == root.id &&
+                                rootTaskInfoType.getField("userId").getInt(row) == root.user &&
+                                rootTaskInfoType.getField("token").get(row) == root.token
+                        } ?: return null
+                        val focused = runCatching { readGlobalFocus() }.getOrNull()
+                        val pkg = (rootTaskInfoType.getField("topActivity").get(match) as? ComponentName)?.packageName
+                        val onTop = handoffRootIsLeaf(match, root.id, root.user) &&
+                            focused?.display == Display.DEFAULT_DISPLAY && focused.task == root.id &&
+                            rootTaskInfoType.getField("isVisible").getBoolean(match) &&
+                            rootTaskInfoType.getField("isFocused").getBoolean(match)
+                        return BackgroundTaskHandoff(HandoffMoveState.MOVED, pkg?.takeIf { onTop && it == root.packageName })
+                    }
+                    handoff.confirm(task, ::confirmation) {
+                        val retry = SystemClock.uptimeMillis() < confirmationDeadline &&
+                            display?.display?.isValid == true && !isKeyguardLocked()
+                        if (retry) sleepChecked(120)
+                        retry
+                    } ?: handoff.unavailable()
+                })
         response.putString(Proto.HANDOFF_STATE, result.state.wire)
         result.packageName?.let { response.putString(Proto.FG_PKG, it) }
     }
@@ -912,6 +923,9 @@ class PrivilegedDisplayCore internal constructor(
             display = vd; reader = ir; pendingReader = null
             releasingDisplayId = vd.display.displayId
             if (vd.display.displayId <= Display.DEFAULT_DISPLAY) throw Fault("displayUnsupported")
+            if (!purpose.hasFocusIsolation(vd.display.flags) { name ->
+                    Display::class.java.getDeclaredField("FLAG_$name").getInt(null)
+                }) throw Fault("displayUnsupported")
             width = w; height = h
             // Keep the virtual display's keyboard off the main screen: IME policy HIDE.
             runCatching { setImePolicyHide(vd.display.displayId) }

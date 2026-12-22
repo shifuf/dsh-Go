@@ -48,6 +48,64 @@ class OwnedTaskHandoffTest {
         assertEquals(1, moves)
     }
 
+    @Test fun mainDisplayConfirmationCanWaitForFocusWithoutRepeatingTheMove() {
+        val handoff = OwnedTaskHandoff()
+        var moves = 0
+        var reads = 0
+        var retries = 0
+        var confirmed = false
+        val result = handoff.transfer(
+            current = { source },
+            move = { moves++; true },
+            onMain = {
+                assertEquals(source, it)
+                reads++
+                if (confirmed) complete else null
+            },
+        ) {
+            if (++retries == 2) confirmed = true
+            Thread.yield()
+            true
+        }
+        assertEquals(complete, result)
+        assertEquals(1, moves)
+        assertEquals(3, reads)
+    }
+
+    @Test fun mainDisplayConfirmationDoesNotWaitAfterTaskLeavesOrIdentityChanges() {
+        val handoff = OwnedTaskHandoff()
+        var calls = 0
+        val gone = handoff.confirm(source, {
+            calls++
+            BackgroundTaskHandoff(HandoffMoveState.NOT_MOVED)
+        }) { fail("a missing main task should stop confirmation"); true }
+        assertEquals(HandoffMoveState.NOT_MOVED, gone?.state)
+        assertEquals(1, calls)
+    }
+
+    @Test fun mainDisplayConfirmationStopsWhenTheSharedDeadlineExpires() {
+        val handoff = OwnedTaskHandoff()
+        var moves = 0
+        var reads = 0
+        var retries = 0
+        val result = handoff.transfer(
+            current = { source },
+            move = { moves++; true },
+            onMain = { reads++; null },
+        ) { ++retries < 3 }
+        assertEquals(HandoffMoveState.UNCONFIRMED, result.state)
+        assertNull(result.packageName)
+        assertEquals(1, moves)
+        assertEquals(3, reads)
+    }
+
+    @Test fun onlyUnconfirmedAndMovedWithoutPackageWaitForConfirmation() {
+        assertTrue(OwnedTaskHandoff.shouldRetryConfirmation(HandoffMoveState.UNCONFIRMED, null))
+        assertTrue(OwnedTaskHandoff.shouldRetryConfirmation(HandoffMoveState.MOVED, null))
+        assertFalse(OwnedTaskHandoff.shouldRetryConfirmation(HandoffMoveState.MOVED, "owned.app"))
+        assertFalse(OwnedTaskHandoff.shouldRetryConfirmation(HandoffMoveState.NOT_MOVED, null))
+    }
+
     @Test fun aReleasedOrUnadmittedOwnerCannotCreateAScopeAndHandoffFencesBusiness() {
         val table = OwnerScopes<Any, String>()
         fun enter(owner: String, opening: Boolean = false, release: Boolean = false, handoff: Boolean = false) =

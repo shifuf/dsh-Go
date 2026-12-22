@@ -39,9 +39,59 @@ env:
   GRADLE_OPTS: -Xmx2560m -XX:MaxMetaspaceSize=768m -XX:ReservedCodeCacheSize=256m -Dorg.gradle.daemon=false -Dorg.gradle.vfs.watch=false -Dorg.gradle.workers.max=2
 
 jobs:
+  runtime:
+    name: Build the Linux arm64 runtime
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Restore the runtime download cache
+        id: runtime-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: runtime/.cache
+          key: runtime-${{ runner.os }}-${{ hashFiles('runtime/build-runtime.sh', 'runtime/locks/**') }}
+          restore-keys: |
+            runtime-${{ runner.os }}-
+
+      - name: Build the arm64 runtime
+        run: runtime/build-runtime.sh arm64-v8a
+
+      - name: Check the runtime bundle
+        run: python3 -I tooling/check_runtime_bundle.py arm64
+
+      - name: Save the runtime download cache
+        if: steps.runtime-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: runtime/.cache
+          key: ${{ steps.runtime-cache.outputs.cache-primary-key }}
+
+      - name: Provide the runtime to the Windows APK runner
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-runtime-arm64
+          path: |
+            runtime/out/arm64-v8a
+            !runtime/out/arm64-v8a/debug/**
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
   apk:
     name: Build the release and debug APKs
+    needs: runtime
     runs-on: [self-hosted, dsh-go-release-windows]
+    env:
+      GIT_CONFIG_COUNT: 2
+      GIT_CONFIG_KEY_0: http.version
+      GIT_CONFIG_VALUE_0: HTTP/1.1
+      GIT_CONFIG_KEY_1: http.https://github.com.proxy
+      GIT_CONFIG_VALUE_1: ""
     timeout-minutes: 45
     defaults:
       run:
@@ -106,36 +156,11 @@ jobs:
           umask 022
           echo "Signed with key alias $KEY_ALIAS"
 
-      # build-apk.sh packs the patched engine, so it has to exist first. On the
-      # local runner keep runtime/.cache on host disk instead of uploading 100 MB
-      # over a slow link to GitHub's cache service.
-      - name: Use local runtime download cache on the self-hosted runner
-        if: ${{ startsWith(runner.name, 'dshgo-arch') }}
-        run: |
-          keep="$HOME/.cache/dsh-ci/$RUNNER_NAME/runtime-downloads"
-          mkdir -p "$keep"
-          rm -rf runtime/.cache
-          ln -s "$keep" runtime/.cache
-
-      - name: Restore the runtime download cache
-        id: runtime-cache
-        if: ${{ !startsWith(runner.name, 'dshgo-arch') }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Download the arm64 runtime
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: runtime/.cache
-          key: runtime-${{ runner.os }}-${{ hashFiles('runtime/build-runtime.sh', 'runtime/locks/**') }}
-          restore-keys: |
-            runtime-${{ runner.os }}-
-
-      - name: Build the arm64 runtime
-        run: bash runtime/build-runtime.sh arm64-v8a
-
-      - name: Save the runtime download cache
-        if: ${{ always() && !startsWith(runner.name, 'dshgo-arch') }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: runtime/.cache
-          key: ${{ steps.runtime-cache.outputs.cache-primary-key }}
+          name: release-runtime-arm64
+          path: runtime/out/arm64-v8a
 
       - name: Build the signed arm64 APK
         env:
@@ -228,7 +253,7 @@ jobs:
           [ -n "$DEBUG_APK" ] && assets+=("$OUT/$DEBUG_APK")
           assets+=("$OUT/SHA256SUMS")
           gh release view "v$VERSION_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create "v$VERSION_NAME" --repo "$GITHUB_REPOSITORY" --title "DSH Go $VERSION_NAME" --generate-notes
+            gh release create "v$VERSION_NAME" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "DSH Go $VERSION_NAME" --generate-notes
           gh release upload "v$VERSION_NAME" \
             "${assets[@]}" \
             "$OUT/update.json" --clobber --repo "$GITHUB_REPOSITORY"

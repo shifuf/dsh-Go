@@ -11,4 +11,10 @@ internal enum class BackgroundDisplayPurpose {
         val maintenance = common or resolve("DESTROY_CONTENT_ON_REMOVAL")
         return if (this == INPUT_PROBE) maintenance or resolve("PRESENTATION") else maintenance
     }
+
+    fun hasFocusIsolation(flags: Int, resolve: (String) -> Int): Boolean {
+        val required = listOf("TRUSTED", "OWN_FOCUS", "STEAL_TOP_FOCUS_DISABLED")
+            .fold(0) { bits, name -> bits or resolve(name) }
+        return flags and required == required
+    }
 }

@@ -15,8 +15,16 @@ class BackgroundDisplayPurposeTest {
             assertEquals(expected, resolved)
             assertEquals(expected.sumOf(values::getValue), flags)
         }
+        fun verifiesFocusIsolation(purpose: BackgroundDisplayPurpose) {
+            val flags = purpose.flags { values.getValue(it) }
+            assertEquals(true, purpose.hasFocusIsolation(flags) { values.getValue(it) })
+            assertEquals(false, purpose.hasFocusIsolation(flags and values.getValue("OWN_FOCUS").inv()) { values.getValue(it) })
+            assertEquals(false, purpose.hasFocusIsolation(flags and values.getValue("STEAL_TOP_FOCUS_DISABLED").inv()) { values.getValue(it) })
+            assertEquals(false, purpose.hasFocusIsolation(flags and values.getValue("TRUSTED").inv()) { values.getValue(it) })
+        }
         check(BackgroundDisplayPurpose.TASK, common)
         check(BackgroundDisplayPurpose.TARGET_SELF_CHECK, common + destroy)
         check(BackgroundDisplayPurpose.INPUT_PROBE, common + destroy + presentation)
+        BackgroundDisplayPurpose.entries.forEach(::verifiesFocusIsolation)
     }
 }
