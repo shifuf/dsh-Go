@@ -380,7 +380,22 @@ jobs:
           source_sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACT_RUN_ID" --jq '.head_sha')"
           echo "sha=$source_sha" >> "$GITHUB_OUTPUT"
 
-      - name: Publish the APK and release metadata
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_NAME: ${{ inputs.version }}
+          SOURCE_COMMIT: ${{ steps.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "v$VERSION_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
+              -f tag_name="v$VERSION_NAME" \
+              -f target_commitish="$SOURCE_COMMIT" \
+              -f name="DSH Go $VERSION_NAME" \
+              -F generate_release_notes=true
+          fi
+
+      - name: Upload the APK and release metadata
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION_NAME: ${{ inputs.version }}
@@ -390,6 +405,4 @@ jobs:
           shopt -s nullglob
           assets=("$APK_DIR"/dsh-go-"$VERSION_NAME"-arm64*.apk)
           assets+=("$APK_DIR/SHA256SUMS" "$APK_DIR/update.json")
-          gh release view "v$VERSION_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create "v$VERSION_NAME" --repo "$GITHUB_REPOSITORY" --target "${{ steps.source.outputs.sha }}" --title "DSH Go $VERSION_NAME" --generate-notes
           gh release upload "v$VERSION_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"

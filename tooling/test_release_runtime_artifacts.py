@@ -51,6 +51,7 @@ class ReleaseRuntimeArtifactTest(unittest.TestCase):
         self.assertIn("actions: read", publish)
         self.assertIn("inputs.artifact_run_id", publish)
         self.assertIn("!cancelled()", publish)
+        self.assertIn("gh api --method POST", publish)
         self.assertIn("gh release upload", publish)
         self.assertNotIn("dsh-go-release-windows", publish)
 
