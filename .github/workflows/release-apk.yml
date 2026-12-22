@@ -382,7 +382,7 @@ jobs:
 
       - name: Create the GitHub Release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.DSH_RELEASE_GITHUB_TOKEN }}
           VERSION_NAME: ${{ inputs.version }}
           SOURCE_COMMIT: ${{ steps.source.outputs.sha }}
         run: |
@@ -397,7 +397,7 @@ jobs:
 
       - name: Upload the APK and release metadata
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.DSH_RELEASE_GITHUB_TOKEN }}
           VERSION_NAME: ${{ inputs.version }}
           APK_DIR: release-artifact
         run: |
