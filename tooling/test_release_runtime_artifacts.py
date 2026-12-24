@@ -34,6 +34,8 @@ class ReleaseRuntimeArtifactTest(unittest.TestCase):
             "DSH_MAVEN_MIRRORS: 0",
             "flutter pub get --enforce-lockfile",
             '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \"ndk;$ANDROID_NDK_VERSION\"',
+            'ndk="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"',
+            'echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"',
             "gh release download",
             '--repo \"$GITHUB_REPOSITORY\"',
             "sha256sum -c SHA256SUMS",
