@@ -1,8 +1,4 @@
-# Builds the APKs a release ships on the repository's dedicated self-hosted runner.
-#
-# The two keystores come from repository secrets and are written under
-# RUNNER_TEMP, which the runner deletes; a job that ends early still leaves
-# nothing behind because the last step removes them first.
+# Builds and publishes release APKs entirely on GitHub-hosted runners.
 name: Release APK
 
 # The manual workflow builds the APK and can attach it to a GitHub Release.
@@ -40,7 +36,10 @@ concurrency:
 
 env:
   TZ: Asia/Shanghai
-  # The runner uses Bash for the repository's shell build scripts.
+  FLUTTER_VERSION: 3.47.7
+  GRADLE_VERSION: 9.3.1
+  ANDROID_NDK_VERSION: 28.2.13676358
+  COMPANION_SOURCE_TAG: v2.3.3-fork.3
   GRADLE_OPTS: -Xmx2560m -XX:MaxMetaspaceSize=768m -XX:ReservedCodeCacheSize=256m -Dorg.gradle.daemon=false -Dorg.gradle.vfs.watch=false -Dorg.gradle.workers.max=2
 
 jobs:
@@ -77,7 +76,7 @@ jobs:
           path: runtime/.cache
           key: ${{ steps.runtime-cache.outputs.cache-primary-key }}
 
-      - name: Provide the non-rootfs runtime files to the Windows APK runner
+      - name: Provide the non-rootfs runtime files to the APK runner
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-runtime-arm64-base
@@ -110,7 +109,7 @@ jobs:
           done
           [ "$actual_size" -eq "$size" ]
 
-      - name: Provide rootfs part 00 to the Windows APK runner
+      - name: Provide rootfs part 00 to the APK runner
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-runtime-arm64-rootfs-00
@@ -119,7 +118,7 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-      - name: Provide rootfs part 01 to the Windows APK runner
+      - name: Provide rootfs part 01 to the APK runner
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-runtime-arm64-rootfs-01
@@ -128,7 +127,7 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-      - name: Provide rootfs part 02 to the Windows APK runner
+      - name: Provide rootfs part 02 to the APK runner
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-runtime-arm64-rootfs-02
@@ -137,7 +136,7 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
-      - name: Provide rootfs part 03 to the Windows APK runner
+      - name: Provide rootfs part 03 to the APK runner
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-runtime-arm64-rootfs-03
@@ -150,11 +149,9 @@ jobs:
     if: ${{ inputs.artifact_run_id == '' }}
     name: Build the release and debug APKs
     needs: runtime
-    runs-on: [self-hosted, dsh-go-release-windows]
+    runs-on: ubuntu-24.04
     env:
-      GIT_CONFIG_COUNT: 1
-      GIT_CONFIG_KEY_0: http.version
-      GIT_CONFIG_VALUE_0: HTTP/1.1
+      DSH_MAVEN_MIRRORS: 0
     timeout-minutes: 90
     defaults:
       run:
@@ -165,12 +162,30 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Configure Android and Flutter
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Configure Android, Flutter, and native build tools
         run: |
           set -euo pipefail
-          : "${ANDROID_HOME:?ANDROID_HOME is required on the self-hosted runner}"
-          : "${FLUTTER_ROOT:?FLUTTER_ROOT is required on the self-hosted runner}"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ANDROID_NDK_VERSION"
           printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_ROOT" > app/android/local.properties
+
+      - name: Resolve Flutter plugins
+        working-directory: app
+        run: flutter pub get --enforce-lockfile
 
       - name: Read the version name
         id: version
@@ -181,17 +196,27 @@ jobs:
           [ -n "$name" ] || { echo 'No version name' >&2; exit 1; }
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
-      # The licensed pack is kept outside git on this repository's runner.
-      - name: Find the companion pack
+      # Reuse this fork's credited pack from its published APK.
+      - name: Restore the companion pack from the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          pack="${DSH_COMPANION_PACK:-/mnt/d/dev/dsh-build/actions-runner-dsh-go/companion-pack-whale-girl.zip}"
-          if [ ! -f "$pack" ]; then
-            echo "No companion pack at $pack on this runner." >&2
-            echo "Release builds embed it; --no-companion is not what a release ships." >&2
-            exit 1
-          fi
-          echo "Companion pack: $pack"
+          source="$RUNNER_TEMP/companion-source"
+          apk="dsh-go-${COMPANION_SOURCE_TAG#v}-arm64.apk"
+          gh release download "$COMPANION_SOURCE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$apk" --pattern SHA256SUMS --dir "$source"
+          (cd "$source" && sha256sum -c SHA256SUMS)
+          python3 - "$source/$apk" "$RUNNER_TEMP/companion-pack.zip" <<'PY'
+          import sys
+          import zipfile
+          from pathlib import Path
+
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              Path(sys.argv[2]).write_bytes(apk.read('assets/flutter_assets/assets/companion/whale-girl.zip'))
+          PY
+          python3 -I tooling/companion_pack.py place "$RUNNER_TEMP/companion-pack.zip"
+          rm -rf "$source" "$RUNNER_TEMP/companion-pack.zip"
 
       # The keystore lives only for this job. RUNNER_TEMP is per-job and the
       # runner wipes it; the cleanup step removes the file earlier anyway.
@@ -207,10 +232,9 @@ jobs:
           : "${STORE_PASSWORD:?missing ANDROID_KEYSTORE_PASSWORD}"
           : "${KEY_ALIAS:?missing ANDROID_KEY_ALIAS}"
           : "${KEY_PASSWORD:?missing ANDROID_KEY_PASSWORD}"
-          store="$(cygpath -am "$RUNNER_TEMP/release.jks")"
           umask 077
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-          export DSH_RELEASE_STORE_FILE="$store"
+          export DSH_RELEASE_STORE_FILE="$RUNNER_TEMP/release.jks"
           export DSH_RELEASE_STORE_PASSWORD="$STORE_PASSWORD"
           export DSH_RELEASE_KEY_ALIAS="$KEY_ALIAS"
           export DSH_RELEASE_KEY_PASSWORD="$KEY_PASSWORD"
@@ -228,14 +252,13 @@ jobs:
           : "${STORE_PASSWORD:?missing ANDROID_KEYSTORE_PASSWORD}"
           : "${KEY_ALIAS:?missing ANDROID_KEY_ALIAS}"
           : "${KEY_PASSWORD:?missing ANDROID_KEY_PASSWORD}"
-          store="$(cygpath -u "$RUNNER_TEMP/release.jks")"
-          tool="$(command -v keytool.exe || command -v keytool)"
+          store="$RUNNER_TEMP/release.jks"
           trap 'rm -f "$RUNNER_TEMP/release-key-check.csr"' EXIT
-          "$tool" -list -keystore "$store" -storepass:env STORE_PASSWORD >/dev/null 2>&1 || {
+          keytool -list -keystore "$store" -storepass:env STORE_PASSWORD >/dev/null 2>&1 || {
             echo 'Release keystore verification failed before APK compilation.' >&2
             exit 1
           }
-          "$tool" -certreq -alias "$KEY_ALIAS" -keystore "$store" \
+          keytool -certreq -alias "$KEY_ALIAS" -keystore "$store" \
             -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD \
             -file "$RUNNER_TEMP/release-key-check.csr" >/dev/null 2>&1 || {
             echo 'Release private-key verification failed before APK compilation.' >&2
@@ -351,7 +374,7 @@ jobs:
       actions: read
       contents: write
     steps:
-      - name: Download the APK artifact built by the Windows runner
+      - name: Download the APK artifact built by GitHub Actions
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: apk-${{ inputs.version }}

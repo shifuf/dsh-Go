@@ -154,6 +154,99 @@ void main() {
       }
       expect(typed.tokens, isEmpty);
     });
+
+    test('pasting a chip inside a draft preserves its boundaries', () {
+      const before = 'before  after';
+      const raw = '@lib/main.dart';
+      final pasted = MentionTextController(text: before);
+      addTearDown(pasted.dispose);
+      pasted.selection = const TextSelection.collapsed(offset: 7);
+      pasted.value = const TextEditingValue(
+        text: 'before $raw after',
+        selection: TextSelection.collapsed(offset: 7 + raw.length),
+      );
+      expect(pasted.tokens, [MentionToken.fromRaw(raw, 7)!]);
+    });
+
+    test('replacing a selected chip keeps the replacement instead of its shared suffix', () {
+      final selected = MentionTextController(text: '@a.dart tail');
+      addTearDown(selected.dispose);
+      selected.selection = const TextSelection(baseOffset: 0, extentOffset: 7);
+      const next = TextEditingValue(
+        text: 'dart tail',
+        selection: TextSelection.collapsed(offset: 4),
+      );
+      selected.value = next;
+      expect(selected.value, next);
+      expect(selected.tokens, isEmpty);
+    });
+  });
+
+  group('plain draft edits', () {
+    for (final (name, before, selection, after, caret) in [
+      ('insert', 'aaaa', const TextSelection.collapsed(offset: 2), 'aaaaa', 3),
+      ('backspace', 'aaaa', const TextSelection.collapsed(offset: 2), 'aaa', 1),
+      ('forward delete', 'aaaa', const TextSelection.collapsed(offset: 2), 'aaa', 2),
+      ('replace selection', 'abc def ghi', const TextSelection(baseOffset: 4, extentOffset: 7), 'abc 字 ghi', 5),
+      ('autocorrect', 'teh ', const TextSelection.collapsed(offset: 4), 'the ', 4),
+      ('emoji backspace', 'a👋b', const TextSelection.collapsed(offset: 3), 'ab', 1),
+    ]) {
+      test(name, () {
+        final controller = MentionTextController(text: before);
+        addTearDown(controller.dispose);
+        controller.selection = selection;
+        final next = TextEditingValue(text: after, selection: TextSelection.collapsed(offset: caret));
+        controller.value = next;
+        expect(controller.value, next);
+        expect(controller.tokens, isEmpty);
+      });
+    }
+
+    test('IME composition can replace text before the previous caret', () {
+      final controller = MentionTextController(text: '看看 ni');
+      addTearDown(controller.dispose);
+      controller.value = controller.value.copyWith(
+        selection: const TextSelection.collapsed(offset: 5),
+        composing: const TextRange(start: 3, end: 5),
+      );
+      const composing = TextEditingValue(
+        text: '看看 你h',
+        selection: TextSelection.collapsed(offset: 5),
+        composing: TextRange(start: 3, end: 5),
+      );
+      controller.value = composing;
+      expect(controller.value, composing);
+      const committed = TextEditingValue(text: '看看 你好', selection: TextSelection.collapsed(offset: 5));
+      controller.value = committed;
+      expect(controller.value, committed);
+      expect(controller.tokens, isEmpty);
+    });
+
+    test('composing a reference keeps it as plain text', () {
+      final controller = MentionTextController(text: 'before ');
+      addTearDown(controller.dispose);
+      controller.selection = const TextSelection.collapsed(offset: 7);
+      const next = TextEditingValue(
+        text: 'before @lib/main.dart',
+        selection: TextSelection.collapsed(offset: 21),
+        composing: TextRange(start: 7, end: 21),
+      );
+      controller.value = next;
+      expect(controller.value, next);
+      expect(controller.tokens, isEmpty);
+    });
+
+    test('selected replacement uses the new caret to preserve repeated suffix text', () {
+      final controller = MentionTextController(text: 'prefix old suffix suffix');
+      addTearDown(controller.dispose);
+      controller.selection = const TextSelection(baseOffset: 7, extentOffset: 10);
+      const next = TextEditingValue(
+        text: 'prefix new suffix suffix',
+        selection: TextSelection.collapsed(offset: 10),
+      );
+      controller.value = next;
+      expect(controller.value, next);
+    });
   });
 
   group('in the composer', () {

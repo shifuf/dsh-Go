@@ -477,7 +477,13 @@ internal class SkydiveStreamSession(private val context: Context) {
         }
     }
 
-    private fun handleHandoff(): Bundle = synchronized(stateLock) {
+    // Handoff moves the same task that launch/inject may still be operating on.
+    // Take the input gate first so a takeover cannot interleave with a PendingIntent launch.
+    private fun handleHandoff(): Bundle = synchronized(inputLock) {
+        synchronized(stateLock) { handleHandoffLocked() }
+    }
+
+    private fun handleHandoffLocked(): Bundle {
         val vd = virtualDisplay
         if (!active || activeMode != MODE_BACKGROUND_VIRTUAL || vd == null) {
             throw SessionFault("notActive", "no active virtual display to hand off")
@@ -560,14 +566,14 @@ internal class SkydiveStreamSession(private val context: Context) {
         )
         moveFailure?.let { throw it }
         if (result.state == HandoffMoveState.NOT_MOVED) {
-            return@synchronized Bundle().apply {
+            return Bundle().apply {
                 putBoolean(Proto.OK, true)
                 putBoolean(Proto.SKYDIVE_HANDOFF_MOVED, false)
             }
         }
         val packageName = result.packageName ?:
             throw SessionFault("handoffUnconfirmed", "main display focus was not confirmed")
-        Bundle().apply {
+        return Bundle().apply {
             putBoolean(Proto.OK, true)
             putBoolean(Proto.SKYDIVE_HANDOFF_MOVED, true)
             putString(Proto.SKYDIVE_TOP_PKG, packageName)

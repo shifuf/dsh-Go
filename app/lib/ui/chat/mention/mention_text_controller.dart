@@ -87,6 +87,14 @@ class MentionTextController extends TextEditingController {
       return;
     }
 
+    // Plain drafts have no atomic ranges to reconcile. Passing the IME value
+    // through avoids rescanning a long prefix and suffix on every keystroke.
+    // Text containing @ still uses [_diff] so pasted references are parsed.
+    if (_tokens.isEmpty && !_provisional.isValid && !next.text.contains('@')) {
+      super.value = next;
+      return;
+    }
+
     var (start, end, inserted) = _diff(prev, next);
     var widened = false;
     for (final t in _tokens) {

@@ -14,7 +14,38 @@ WORKFLOW = ROOT / ".github" / "workflows" / "release-apk.yml"
 
 
 class ReleaseRuntimeArtifactTest(unittest.TestCase):
-    def test_windows_checkout_inherits_the_runner_proxy(self):
+    def test_release_workflows_use_github_hosted_runners(self):
+        for name in ("release-apk.yml", "attach-release-apk.yml"):
+            with self.subTest(workflow=name):
+                workflow = (WORKFLOW.parent / name).read_text(encoding="utf-8")
+                self.assertNotIn("self-hosted", workflow)
+                self.assertNotIn("dsh-go-release-windows", workflow)
+                self.assertNotIn("cygpath", workflow)
+                self.assertNotIn("/mnt/d/", workflow)
+
+    def test_apk_job_installs_its_toolchain_and_restores_the_companion_from_github(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        apk = workflow.split("  apk:\n", 1)[1].split("\n  publish:\n", 1)[0]
+        for required in (
+            "runs-on: ubuntu-24.04",
+            "uses: actions/setup-java@",
+            "uses: subosito/flutter-action@",
+            "uses: gradle/actions/setup-gradle@",
+            "DSH_MAVEN_MIRRORS: 0",
+            "flutter pub get --enforce-lockfile",
+            '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \"ndk;$ANDROID_NDK_VERSION\"',
+            "gh release download",
+            '--repo \"$GITHUB_REPOSITORY\"',
+            "sha256sum -c SHA256SUMS",
+            "assets/flutter_assets/assets/companion/whale-girl.zip",
+            "tooling/companion_pack.py place",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, apk)
+        self.assertLess(apk.index("tooling/companion_pack.py place"), apk.index("tooling/build-apk.sh"))
+        self.assertNotIn("--no-companion", apk)
+
+    def test_checkout_keeps_the_hosted_network_configuration(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         apk = workflow.split("  apk:\n", 1)[1].split("\n  publish:\n", 1)[0]
         self.assertNotIn("http.https://github.com.proxy", apk)
@@ -25,7 +56,7 @@ class ReleaseRuntimeArtifactTest(unittest.TestCase):
             r"\ \\\=\:\#\!\!\t\n\r\f\u0001\u4e2d\u6587\ud83c\udf31",
         )
 
-    def test_linux_uploads_base_runtime_and_four_ordered_rootfs_parts(self):
+    def test_uploads_base_runtime_and_four_ordered_rootfs_parts(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("name: release-runtime-arm64-base", workflow)
         self.assertIn("!runtime/out/arm64-v8a/assets/runtime/rootfs-arm64-v8a.tar.xz", workflow)
@@ -36,7 +67,7 @@ class ReleaseRuntimeArtifactTest(unittest.TestCase):
             self.assertIn(f"name: release-runtime-arm64-rootfs-{index:02}", workflow)
             self.assertIn(f"rootfs-arm64-v8a.tar.xz.part{index:02}", workflow)
 
-    def test_windows_downloads_and_reassembles_all_rootfs_parts_in_order(self):
+    def test_apk_downloads_and_reassembles_all_rootfs_parts_in_order(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("name: release-runtime-arm64-base", workflow)
         self.assertIn("pattern: release-runtime-arm64-rootfs-*", workflow)
@@ -73,7 +104,7 @@ class ReleaseRuntimeArtifactTest(unittest.TestCase):
         self.assertIn("-storepass:env STORE_PASSWORD", key_check)
         self.assertIn("-keypass:env KEY_PASSWORD", key_check)
         self.assertIn("-certreq", key_check)
-        self.assertIn("command -v keytool.exe || command -v keytool", key_check)
+        self.assertIn("keytool -list", key_check)
         self.assertIn("trap 'rm -f \"$RUNNER_TEMP/release-key-check.csr\"' EXIT", key_check)
         self.assertIn("python3 -I tooling/write_java_properties.py app/android/key.properties", workflow)
         self.assertIn("tooling/VerifyAndroidSigning.java app/android/key.properties", key_check)
