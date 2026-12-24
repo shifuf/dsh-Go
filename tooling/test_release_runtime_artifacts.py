@@ -14,6 +14,11 @@ WORKFLOW = ROOT / ".github" / "workflows" / "release-apk.yml"
 
 
 class ReleaseRuntimeArtifactTest(unittest.TestCase):
+    def test_windows_checkout_inherits_the_runner_proxy(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        apk = workflow.split("  apk:\n", 1)[1].split("\n  publish:\n", 1)[0]
+        self.assertNotIn("http.https://github.com.proxy", apk)
+
     def test_java_property_escapes_control_characters_and_unicode(self):
         self.assertEqual(
             escape_property(" \\=:#!!\t\n\r\f\x01中文🌱"),

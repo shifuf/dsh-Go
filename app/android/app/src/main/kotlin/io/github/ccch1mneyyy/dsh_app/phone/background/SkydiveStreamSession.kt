@@ -90,6 +90,10 @@ internal class SkydiveStreamSession(private val context: Context) {
         Class.forName("android.app.IActivityTaskManager")
             .getMethod("getAllRootTaskInfosOnDisplay", Int::class.javaPrimitiveType)
     }
+    private val focusedRootTaskMethod by lazy {
+        Class.forName("android.app.IActivityTaskManager")
+            .getMethod("getFocusedRootTaskInfo")
+    }
     private val rootTaskInfoType by lazy {
         Class.forName("android.app.ActivityTaskManager\$RootTaskInfo")
     }
@@ -139,6 +143,10 @@ internal class SkydiveStreamSession(private val context: Context) {
     @Volatile private var encoder: MediaCodec? = null
     @Volatile private var inputSurface: Surface? = null
     @Volatile private var encoderThread: HandlerThread? = null
+
+    // Keep the moved task identity across a confirmation timeout. A later request must not
+    // move a different task that appeared on the virtual display.
+    private var handoff = OwnedTaskHandoff()
 
     @Volatile private var localServer: LocalServerSocket? = null
     @Volatile private var tcpServer: ServerSocket? = null
@@ -288,6 +296,14 @@ internal class SkydiveStreamSession(private val context: Context) {
             if (!vd.display.isValid || displayId <= Display.DEFAULT_DISPLAY) {
                 throw SessionFault("displayUnsupported", "invalid virtual display")
             }
+            val isolated = runCatching {
+                hasSkydiveFocusIsolation(vd.display.flags) { name ->
+                    Display::class.java.getDeclaredField("FLAG_$name").getInt(null)
+                }
+            }.getOrDefault(false)
+            if (!isolated) {
+                throw SessionFault("displayUnsupported", "virtual display focus isolation unavailable")
+            }
             runCatching { setImePolicyHide(displayId) }
 
             // Dual-stack listener: abstract LocalServerSocket + 127.0.0.1 TCP fallback for SELinux EACCES.
@@ -360,6 +376,7 @@ internal class SkydiveStreamSession(private val context: Context) {
 
     private fun stopLocked() {
         sessionGen.incrementAndGet()
+        handoff = OwnedTaskHandoff()
         active = false
         activeMode = null
         targetDisplayId = -1
@@ -466,37 +483,115 @@ internal class SkydiveStreamSession(private val context: Context) {
         }
         val dispId = vd.display.displayId
         if (runCatching { isKeyguardLocked() }.getOrDefault(false)) throw SessionFault("locked")
-        val rows = runCatching { rootTasksMethod.invoke(taskManager, dispId) as? List<*> }.getOrNull().orEmpty()
-        val chosen = rows.firstOrNull {
-            runCatching {
-                rootTaskInfoType.getField("isFocused").getBoolean(it) &&
-                    rootTaskInfoType.getField("isVisible").getBoolean(it)
-            }.getOrDefault(false)
-        } ?: rows.firstOrNull {
-            runCatching { rootTaskInfoType.getField("isVisible").getBoolean(it) }.getOrDefault(false)
-        } ?: rows.firstOrNull()
-
-        if (chosen == null) {
+        val deadline = SystemClock.uptimeMillis() + 1_500L
+        var moveFailure: SessionFault? = null
+        val result = handoff.transfer(
+            current = {
+                val rows = runCatching { rootTasksMethod.invoke(taskManager, dispId) as? List<*> }
+                    .getOrNull().orEmpty()
+                rows.firstOrNull {
+                    runCatching {
+                        rootTaskInfoType.getField("isFocused").getBoolean(it) &&
+                            rootTaskInfoType.getField("isVisible").getBoolean(it)
+                    }.getOrDefault(false)
+                }?.let { skydiveHandoffTask(it, dispId) }?.let(::skydiveHandoffRoot)
+            },
+            move = { task ->
+                try {
+                    Class.forName("android.app.IActivityTaskManager")
+                        .getMethod("moveRootTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                        .invoke(taskManager, task.id, Display.DEFAULT_DISPLAY)
+                    true
+                } catch (e: InvocationTargetException) {
+                    moveFailure = SessionFault("handoffFailed", e.targetException?.message)
+                    false
+                } catch (e: Throwable) {
+                    moveFailure = SessionFault("handoffFailed", e.message)
+                    false
+                }
+            },
+            onMain = { task ->
+                val main = runCatching {
+                    val mainRows = rootTasksMethod.invoke(taskManager, Display.DEFAULT_DISPLAY) as? List<*>
+                        ?: emptyList<Any>()
+                    mainRows.filterNotNull().firstNotNullOfOrNull { row ->
+                        skydiveHandoffTask(row, Display.DEFAULT_DISPLAY)?.let { candidate ->
+                            val focused = focusedRootTaskMethod.invoke(taskManager)
+                            val focus = focused?.let {
+                                SkydiveMainFocus(
+                                    rootTaskInfoType.getField("displayId").getInt(it),
+                                    rootTaskInfoType.getField("taskId").getInt(it),
+                                )
+                            }
+                            val source = SkydiveHandoffTask(
+                                task.id,
+                                task.user,
+                                task.packageName,
+                                task.token,
+                                candidate.childTaskIds,
+                                candidate.childTaskUserIds,
+                            )
+                            if (focus != null && confirmsSkydiveHandoff(source, candidate, focus)) {
+                                candidate.packageName
+                            } else {
+                                null
+                            }
+                        }
+                    }
+                }.getOrNull()
+                BackgroundTaskHandoff(HandoffMoveState.MOVED, main)
+            },
+            retryConfirmation = {
+                val retry = SystemClock.uptimeMillis() < deadline &&
+                    virtualDisplay?.display?.isValid == true && !isKeyguardLocked()
+                if (!retry) {
+                    false
+                } else {
+                    try {
+                        Thread.sleep(120L)
+                        true
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        false
+                    }
+                }
+            },
+        )
+        moveFailure?.let { throw it }
+        if (result.state == HandoffMoveState.NOT_MOVED) {
             return@synchronized Bundle().apply {
                 putBoolean(Proto.OK, true)
                 putBoolean(Proto.SKYDIVE_HANDOFF_MOVED, false)
             }
         }
-        val taskId = rootTaskInfoType.getField("taskId").getInt(chosen)
-        val topPkg = (rootTaskInfoType.getField("topActivity").get(chosen) as? ComponentName)?.packageName
-        try {
-            Class.forName("android.app.IActivityTaskManager")
-                .getMethod("moveRootTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-                .invoke(taskManager, taskId, Display.DEFAULT_DISPLAY)
-        } catch (e: InvocationTargetException) {
-            throw SessionFault("handoffFailed", e.targetException?.message)
-        }
+        val packageName = result.packageName ?:
+            throw SessionFault("handoffUnconfirmed", "main display focus was not confirmed")
         Bundle().apply {
             putBoolean(Proto.OK, true)
             putBoolean(Proto.SKYDIVE_HANDOFF_MOVED, true)
-            topPkg?.let { putString(Proto.SKYDIVE_TOP_PKG, it) }
+            putString(Proto.SKYDIVE_TOP_PKG, packageName)
         }
     }
+
+    private fun skydiveHandoffTask(row: Any, displayId: Int): SkydiveHandoffTask? = runCatching {
+        if (!rootTaskInfoType.isInstance(row) || rootTaskInfoType.getField("displayId").getInt(row) != displayId) return@runCatching null
+        val component = rootTaskInfoType.getField("topActivity").get(row) as? ComponentName ?: return@runCatching null
+        val taskId = rootTaskInfoType.getField("taskId").getInt(row)
+        val userId = rootTaskInfoType.getField("userId").getInt(row)
+        val token = rootTaskInfoType.getField("token").get(row) ?: return@runCatching null
+        val childTaskIds = rootTaskInfoType.getField("childTaskIds").get(row) as? IntArray ?: return@runCatching null
+        val childTaskUserIds = rootTaskInfoType.getField("childTaskUserIds").get(row) as? IntArray ?: return@runCatching null
+        SkydiveHandoffTask(
+            taskId = taskId,
+            userId = userId,
+            packageName = component.packageName,
+            token = token,
+            childTaskIds = childTaskIds,
+            childTaskUserIds = childTaskUserIds,
+            visible = rootTaskInfoType.getField("isVisible").getBoolean(row),
+            focused = rootTaskInfoType.getField("isFocused").getBoolean(row),
+        )
+    }.getOrNull()
 
     private fun handleLaunch(request: Bundle): Bundle = synchronized(inputLock) {
         val gen = sessionGen.get()

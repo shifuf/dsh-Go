@@ -152,11 +152,9 @@ jobs:
     needs: runtime
     runs-on: [self-hosted, dsh-go-release-windows]
     env:
-      GIT_CONFIG_COUNT: 2
+      GIT_CONFIG_COUNT: 1
       GIT_CONFIG_KEY_0: http.version
       GIT_CONFIG_VALUE_0: HTTP/1.1
-      GIT_CONFIG_KEY_1: http.https://github.com.proxy
-      GIT_CONFIG_VALUE_1: ""
     timeout-minutes: 45
     defaults:
       run:

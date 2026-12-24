@@ -7,6 +7,62 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class SkydiveStreamSessionTest {
+    @Test fun aGroupedSkydiveRootIsRejectedBeforeMove() {
+        val grouped = SkydiveHandoffTask(
+            7, 1, "owned.app", "token", intArrayOf(7, 8), intArrayOf(1, 1)
+        )
+        val leaf = grouped.copy(childTaskIds = intArrayOf(7), childTaskUserIds = intArrayOf(1))
+        assertNull(skydiveHandoffRoot(grouped))
+        assertEquals(OwnedTaskHandoff.Root(7, 1, "owned.app", "token"), skydiveHandoffRoot(leaf))
+        var moves = 0
+        val result = OwnedTaskHandoff().transfer(
+            current = { skydiveHandoffRoot(grouped) },
+            move = { moves++; true },
+            onMain = { error("grouped roots cannot be confirmed") },
+        )
+        assertEquals(HandoffMoveState.NOT_MOVED, result.state)
+        assertEquals(0, moves)
+    }
+
+    @Test fun aTimedOutSkydiveHandoffReusesTheBoundTaskForLaterConfirmation() {
+        val handoff = OwnedTaskHandoff()
+        val source = OwnedTaskHandoff.Root(7, 1, "owned.app", "token")
+        val next = OwnedTaskHandoff.Root(8, 1, "next.app", "next-token")
+        var moves = 0
+        var confirm = false
+        fun transfer() = handoff.transfer(
+            current = { if (moves == 0) source else next },
+            move = { moves++; true },
+            onMain = { task ->
+                assertEquals(source, task)
+                BackgroundTaskHandoff(HandoffMoveState.MOVED, "owned.app".takeIf { confirm })
+            },
+        ) { false }
+
+        assertEquals(HandoffMoveState.MOVED, transfer().state)
+        assertNull(transfer().packageName)
+        confirm = true
+        assertEquals("owned.app", transfer().packageName)
+        assertEquals(1, moves)
+    }
+
+    @Test fun backgroundSkydiveDisplayMustKeepFocusIsolationFlags() {
+        val values = listOf("TRUSTED", "OWN_FOCUS", "STEAL_TOP_FOCUS_DISABLED")
+            .mapIndexed { index, name -> name to (1 shl index) }.toMap()
+        val all = values.values.fold(0, Int::or)
+        assertEquals(true, hasSkydiveFocusIsolation(all) { values.getValue(it) })
+        assertEquals(false, hasSkydiveFocusIsolation(all and values.getValue("OWN_FOCUS").inv()) { values.getValue(it) })
+    }
+
+    @Test fun handoffRequiresTheSameLeafTaskOnMainAndGlobalFocus() {
+        val root = SkydiveHandoffTask(7, 1, "owned.app", "token", intArrayOf(7), intArrayOf(1))
+        val main = root.copy()
+        assertEquals(true, confirmsSkydiveHandoff(root, main, SkydiveMainFocus(0, 7)))
+        assertEquals(false, confirmsSkydiveHandoff(root, main.copy(taskId = 8), SkydiveMainFocus(0, 7)))
+        assertEquals(false, confirmsSkydiveHandoff(root, main, SkydiveMainFocus(2, 7)))
+        assertEquals(false, confirmsSkydiveHandoff(root, main.copy(childTaskIds = intArrayOf(7, 8)), SkydiveMainFocus(0, 7)))
+    }
+
     private fun settingsFailure(pkg: String) = SecurityException(
         "Given calling package $pkg does not match caller's uid 2000"
     ).apply {
