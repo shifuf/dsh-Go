@@ -28,6 +28,17 @@ class SystemAppLaunchesTest : InstrumentationTestCase() {
         assertEquals(1, SystemAppLaunches.mainActivities(pm, pkg).size)
     }
 
+    fun testHiddenLauncherStillResolvesForSkydiveLaunch() {
+        val context = instrumentation.context
+        val pm = context.packageManager
+        val intent = SystemAppLaunches.intent(pm, context.packageName)
+        assertNotNull(intent)
+        assertEquals(
+            SystemAppLaunchesTestActivity::class.java.name,
+            intent!!.component!!.className,
+        )
+    }
+
     fun testPackageWithoutAnEntryRemainsUnlaunchable() {
         val context = instrumentation.context
         val pm = context.packageManager

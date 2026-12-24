@@ -31,6 +31,7 @@ import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
+import io.github.ccch1mneyyy.dsh_app.phone.SystemAppLaunches
 import io.github.ccch1mneyyy.dsh_app.phone.skydive.SkydiveAppAliases
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -1329,7 +1330,7 @@ internal class SkydiveStreamSession(private val context: Context) {
 
         // A missing explicit package must not open a similarly named app.
         if (PACKAGE_REGEX.matches(trimmed)) {
-            return pm.getLaunchIntentForPackage(trimmed)?.let { trimmed to it }
+            return SystemAppLaunches.intent(pm, trimmed)?.let { trimmed to it }
         }
 
         // 2. Caller candidates + built-in alias table
@@ -1338,12 +1339,11 @@ internal class SkydiveStreamSession(private val context: Context) {
             addAll(SkydiveAppAliases.resolve(trimmed))
         }
         for (pkg in candidates) {
-            pm.getLaunchIntentForPackage(pkg)?.let { return pkg to it }
+            SystemAppLaunches.intent(pm, pkg)?.let { return pkg to it }
         }
 
         // 3. Fuzzy match against all launchable activities (exact label first, then contains)
-        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = runCatching { pm.queryIntentActivities(mainIntent, 0) }.getOrDefault(emptyList())
+        val apps = runCatching { SystemAppLaunches.mainActivities(pm) }.getOrDefault(emptyList())
         val needle = trimmed.lowercase()
         var containsMatch: String? = null
         for (info in apps) {
@@ -1351,14 +1351,14 @@ internal class SkydiveStreamSession(private val context: Context) {
             val label = runCatching { info.loadLabel(pm).toString() }.getOrDefault("")
             val labelLower = label.trim().lowercase()
             if (labelLower == needle || pkg.lowercase() == needle) {
-                pm.getLaunchIntentForPackage(pkg)?.let { return pkg to it }
+                SystemAppLaunches.intent(pm, pkg)?.let { return pkg to it }
             }
             if (containsMatch == null && (labelLower.contains(needle) || pkg.lowercase().contains(needle))) {
                 containsMatch = pkg
             }
         }
         if (containsMatch != null) {
-            pm.getLaunchIntentForPackage(containsMatch)?.let { return containsMatch to it }
+            SystemAppLaunches.intent(pm, containsMatch)?.let { return containsMatch to it }
         }
         return null
     }

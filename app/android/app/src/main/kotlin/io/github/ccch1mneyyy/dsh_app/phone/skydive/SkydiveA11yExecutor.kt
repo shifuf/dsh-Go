@@ -16,6 +16,7 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import io.github.ccch1mneyyy.dsh_app.phone.SystemAppLaunches
 import io.github.ccch1mneyyy.dsh_app.phone.SafetyRules
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.PhoneA11yService
 import java.util.concurrent.CountDownLatch
@@ -403,14 +404,14 @@ class SkydiveA11yExecutor(private val appContext: Context) {
         var launchIntent: Intent? = null
 
         if (PACKAGE_REGEX.matches(trimmed)) {
-            pm.getLaunchIntentForPackage(trimmed)?.let {
+            SystemAppLaunches.intent(pm, trimmed)?.let {
                 resolvedPkg = trimmed
                 launchIntent = it
             }
         }
         if (launchIntent == null) {
             for (pkg in SkydiveAppAliases.resolve(trimmed)) {
-                pm.getLaunchIntentForPackage(pkg)?.let {
+                SystemAppLaunches.intent(pm, pkg)?.let {
                     resolvedPkg = pkg
                     launchIntent = it
                     break
@@ -418,15 +419,14 @@ class SkydiveA11yExecutor(private val appContext: Context) {
             }
         }
         if (launchIntent == null) {
-            val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val apps = runCatching { pm.queryIntentActivities(mainIntent, 0) }.getOrDefault(emptyList())
+            val apps = runCatching { SystemAppLaunches.mainActivities(pm) }.getOrDefault(emptyList())
             val needle = trimmed.lowercase()
             var containsPkg: String? = null
             for (info in apps) {
                 val pkg = info.activityInfo?.packageName ?: continue
                 val label = runCatching { info.loadLabel(pm).toString() }.getOrDefault("").trim().lowercase()
                 if (label == needle || pkg.lowercase() == needle) {
-                    pm.getLaunchIntentForPackage(pkg)?.let {
+                    SystemAppLaunches.intent(pm, pkg)?.let {
                         resolvedPkg = pkg
                         launchIntent = it
                     }
@@ -437,7 +437,7 @@ class SkydiveA11yExecutor(private val appContext: Context) {
                 }
             }
             if (launchIntent == null && containsPkg != null) {
-                pm.getLaunchIntentForPackage(containsPkg)?.let {
+                SystemAppLaunches.intent(pm, containsPkg)?.let {
                     resolvedPkg = containsPkg
                     launchIntent = it
                 }
