@@ -863,8 +863,10 @@ List<String> drawerSelectableIds(List<DrawerBlock> blocks) => [
 /// Clock for day grouping (tests override it).
 final drawerClockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
 
-/// [drawerBlocks] over the live providers; null while the list loads.
-List<DrawerBlock>? watchDrawerBlocks(WidgetRef ref, {DateTime? now}) {
+/// The session projection over the live providers. The optional clock key lets
+/// tests pin day grouping while keeping the production projection stable across
+/// selection and row-state rebuilds.
+final drawerBlocksProvider = Provider.family<List<DrawerBlock>?, DateTime?>((ref, fixedNow) {
   final scope = ref.watch(drawerScopeProvider);
   if (scope == null) return null;
   final view = ref.watch(drawerViewProvider);
@@ -879,8 +881,11 @@ List<DrawerBlock>? watchDrawerBlocks(WidgetRef ref, {DateTime? now}) {
     pending: needsPending ? ref.watch(pendingInteractionsProvider) : const {},
     unread: needsUnread ? ref.watch(unreadSessionIdsProvider) : const {},
     createdAt: view.sort == DrawerSort.created ? ref.watch(sessionCreatedProvider) : const {},
-    now: now ?? ref.watch(drawerClockProvider)(),
+    now: fixedNow ?? ref.watch(drawerClockProvider)(),
     scoped: scope.scoped,
     versions: ref.watch(drawerReplyVersionsProvider),
   );
-}
+});
+
+/// [drawerBlocks] over the live providers; null while the list loads.
+List<DrawerBlock>? watchDrawerBlocks(WidgetRef ref, {DateTime? now}) => ref.watch(drawerBlocksProvider(now));

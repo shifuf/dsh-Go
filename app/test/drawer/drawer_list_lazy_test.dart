@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:dsh_app/state/drawer_view_state.dart';
 import 'package:dsh_app/state/session_attention_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
@@ -55,6 +57,31 @@ class _UnreadIds extends Notifier<Set<String>> {
 }
 
 final _unreadIdsProvider = NotifierProvider<_UnreadIds, Set<String>>(() => _UnreadIds(const {}));
+
+final class _CountingSessions extends ListBase<SessionSummary> {
+  _CountingSessions(Iterable<SessionSummary> values) : _values = values.toList();
+
+  final List<SessionSummary> _values;
+  int iterations = 0;
+
+  @override
+  int get length => _values.length;
+
+  @override
+  set length(int value) => _values.length = value;
+
+  @override
+  SessionSummary operator [](int index) => _values[index];
+
+  @override
+  void operator []=(int index, SessionSummary value) => _values[index] = value;
+
+  @override
+  Iterator<SessionSummary> get iterator {
+    iterations++;
+    return _values.iterator;
+  }
+}
 
 Future<ProviderContainer> _pump(
   WidgetTester tester,
@@ -164,6 +191,19 @@ void main() {
     expect(tile.selected, isTrue);
     expect(container.read(drawerSelectionProvider), {'s0', 's1'});
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('selection changes do not recompute the session projection', (tester) async {
+    final sessions = _CountingSessions(List.generate(1347, _Session.new));
+    final container = await _pump(tester, sessions);
+    final before = sessions.iterations;
+
+    container.read(drawerSelectionProvider.notifier).start('s0');
+    await tester.pump();
+    container.read(drawerSelectionProvider.notifier).toggle('s1');
+    await tester.pump();
+
+    expect(sessions.iterations, before);
   });
 
   testWidgets('unread changes update visible rows without rebuilding the unfiltered list', (tester) async {
