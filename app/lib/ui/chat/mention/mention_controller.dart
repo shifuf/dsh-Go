@@ -94,7 +94,7 @@ class MentionPickerController extends ChangeNotifier {
     // Sent bubbles show a conversation reference as `@title`: know the
     // titles before the first `@`.
     unawaited(
-      _local().then((list) {
+      _localSnapshot().then((list) {
         final titles = [
           for (final s in list)
             if (s.title?.trim() case final t? when t.isNotEmpty) t,
@@ -139,6 +139,8 @@ class MentionPickerController extends ChangeNotifier {
   String? _cacheFor;
   Future<List<SessionSummary>>? _allSessions;
   Future<List<SessionReferenceCandidate>>? _baseCandidates;
+  Future<List<SessionSummary>>? _localSessions;
+  Set<String>? _visibleSessionIds;
 
   /// The workspace of the last listing (recent files belong to it).
   String? _lastCwd;
@@ -182,6 +184,8 @@ class MentionPickerController extends ChangeNotifier {
       _pluginFirst = false;
       _dismissedAt = null;
       _cacheFor = null;
+      _localSessions = null;
+      _visibleSessionIds = null;
       if (wasOpen) notifyListeners();
       return;
     }
@@ -194,6 +198,10 @@ class MentionPickerController extends ChangeNotifier {
         previous.quoted == next.quoted) {
       // Only the caret's bookkeeping changed.
       return;
+    }
+    if (previous == null || previous.start != next.start) {
+      _localSessions = null;
+      _visibleSessionIds = null;
     }
     // Closed with Esc: nothing to look up until the next `@`.
     if (_dismissedAt == next.start) return;
@@ -352,7 +360,7 @@ class MentionPickerController extends ChangeNotifier {
       // from the local list.
       if (q.pathOnly) return (sections: const <MentionSection>[], cwd: null);
       final rows = <(MentionItem, double, DateTime)>[];
-      for (final s in await _local()) {
+      for (final s in await _localSnapshot()) {
         final title = _titleOf(s);
         final score = fuzzyScore(title, q.query);
         if (score == null) continue;
@@ -400,7 +408,7 @@ class MentionPickerController extends ChangeNotifier {
 
     final byId = {for (final s in all) s.sessionId: s};
     final cwd = byId[sid]?.cwd;
-    final visible = {for (final s in await _local()) s.sessionId};
+    final visible = await _visibleSessions();
 
     final fileItems = <MentionItem>[
       for (final c in files)
@@ -463,7 +471,15 @@ class MentionPickerController extends ChangeNotifier {
     );
   }
 
-  Future<List<SessionSummary>> _local() async {
+  Future<List<SessionSummary>> _localSnapshot() {
+    return _localSessions ??= _readLocal();
+  }
+
+  Future<Set<String>> _visibleSessions() async {
+    return _visibleSessionIds ??= {for (final s in await _localSnapshot()) s.sessionId};
+  }
+
+  Future<List<SessionSummary>> _readLocal() async {
     try {
       return await localSessions().timeout(const Duration(seconds: 5));
     } catch (_) {

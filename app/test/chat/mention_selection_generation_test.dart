@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:dsh_app/state/mention_state.dart';
 import 'package:dsh_app/ui/chat/mention/mention_controller.dart';
@@ -34,21 +35,50 @@ class _Source implements MentionSource {
   Future<List<SessionSummary>> allSessions() async => const [];
 }
 
+class _LocalSessions extends ListBase<SessionSummary> {
+  List<SessionSummary> rows = const [];
+  int iterations = 0;
+
+  @override
+  int get length => rows.length;
+
+  @override
+  set length(int value) => rows.length = value;
+
+  @override
+  SessionSummary operator [](int index) => rows[index];
+
+  @override
+  void operator []=(int index, SessionSummary value) => rows[index] = value;
+
+  @override
+  Iterator<SessionSummary> get iterator {
+    iterations++;
+    return rows.iterator;
+  }
+}
+
 class _Fixture {
   _Fixture() {
     picker = MentionPickerController(
       input: input,
       source: () => source,
-      sessionId: () => 'main',
-      localSessions: () async => const [],
+      sessionId: () => currentSessionId,
+      localSessions: () async {
+        localReads++;
+        return local;
+      },
       recents: recents,
     );
   }
 
   final input = MentionTextController();
   final source = _Source();
+  final local = _LocalSessions();
   final recents = MentionRecents(persist: false);
   final focus = FocusNode();
+  int localReads = 0;
+  String? currentSessionId = 'main';
   late final MentionPickerController picker;
 
   void type(String text) {
@@ -171,6 +201,66 @@ void main() {
     expect(f.input.text, '@old-dir/');
     expect(f.recents.entries, isEmpty);
     await tester.pump(const Duration(milliseconds: 120));
+  });
+
+  testWidgets('editing a query reuses the local session snapshot', (tester) async {
+    final f = _Fixture();
+    addTearDown(f.dispose);
+    await f.open(tester);
+    final readsAfterFirstLookup = f.localReads;
+
+    f.type('@oldx');
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump();
+
+    expect(f.localReads, readsAfterFirstLookup);
+  });
+
+  testWidgets('editing a query reuses the visible session id set', (tester) async {
+    final f = _Fixture();
+    addTearDown(f.dispose);
+    await f.open(tester);
+    final iterationsAfterFirstLookup = f.local.iterations;
+    expect(iterationsAfterFirstLookup, greaterThan(0));
+
+    f.type('@oldx');
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pump();
+
+    expect(f.local.iterations, iterationsAfterFirstLookup);
+  });
+
+  testWidgets('opening a mention refreshes sessions preloaded before the picker opened', (tester) async {
+    final f = _Fixture();
+    addTearDown(f.dispose);
+    f.currentSessionId = null;
+    f.local.rows = [
+      SessionSummary(
+        sessionId: 'old-session',
+        updatedAt: DateTime.utc(2026),
+        running: false,
+        blank: false,
+        agentAvailable: false,
+        projections: const SessionProjections(1, {'title': 'Old conversation'}),
+      ),
+    ];
+    await tester.pump();
+    final readsAfterPreload = f.localReads;
+
+    f.local.rows = [
+      SessionSummary(
+        sessionId: 'new-session',
+        updatedAt: DateTime.utc(2026),
+        running: false,
+        blank: false,
+        agentAvailable: false,
+        projections: const SessionProjections(1, {'title': 'New conversation'}),
+      ),
+    ];
+    f.type('@new');
+    await tester.pump();
+    expect(f.localReads, greaterThan(readsAfterPreload));
+    expect(f.picker.items.map((item) => item.sessionId), ['new-session']);
   });
 
   testWidgets('a bare mention has no default send selection but permits an explicit current row', (tester) async {
