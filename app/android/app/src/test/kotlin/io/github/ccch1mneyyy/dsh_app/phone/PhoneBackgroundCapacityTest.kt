@@ -195,7 +195,8 @@ class PhoneBackgroundCapacityTest {
     @Test fun unconfirmedRunEndReleaseBlocksDispatchUntilCleanupIsConfirmed() {
         Fixture().use { f ->
             assertFalse(f.open("A").isError)
-            val old = checkNotNull(f.task("A").tasks.activeOwner())
+            val original = f.task("A")
+            val old = checkNotNull(original.tasks.activeOwner())
             val attempts = mutableListOf<Long>()
             var prepares = 0
             f.cleanup = { attempts += it; check(attempts.size > 2) }
@@ -205,11 +206,11 @@ class PhoneBackgroundCapacityTest {
                 PhoneToolCatalog.SCREEN, mapOf("background" to true))
             assertTrue(screen("first").isError)
             assertEquals(0, prepares)
-            assertTrue(f.task("A").cleanupFailed)
+            assertTrue(original.cleanupFailed)
             assertFalse(screen("second").isError)
             assertEquals(listOf(old.taskId, old.taskId, old.taskId), attempts)
             assertEquals(1, prepares)
-            assertFalse(f.task("A").cleanupFailed)
+            assertFalse(original.cleanupFailed)
         }
     }
 
