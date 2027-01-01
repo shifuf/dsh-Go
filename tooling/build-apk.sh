@@ -91,7 +91,7 @@ done
 if [[ -z $name ]]; then
   name=$(sed -n 's/^version:[[:space:]]*\([^+[:space:]]*\).*/\1/p' "$APP/pubspec.yaml")
 fi
-[[ $name =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || die "not a version name: '$name'"
+[[ $name =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.-]+)?$ ]] || die "not a version name: '$name'"
 
 # Build number: the build minute unless given.
 if [[ -z $code ]]; then

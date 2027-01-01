@@ -1415,6 +1415,46 @@ class PhoneTaskSessionsTest {
         assertFalse(record.tasks.isStopped())
     }
 
+    @Test fun runEndDrainsAnAcceptedOpenHandoffBeforeReleasingItsScreen() {
+        assertFalse(screen("A", background = true).isError)
+        val record = task("A")
+        val owner = checkNotNull(record.tasks.activeOwner())
+        val cardOpen = CountDownLatch(1)
+        val finishCard = CountDownLatch(1)
+        val cleaned = CountDownLatch(1)
+        val releases = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        cleanup = { releases += it; cleaned.countDown() }
+        handoff = {
+            cardOpen.countDown()
+            while (true) try {
+                check(finishCard.await(5, TimeUnit.SECONDS))
+                break
+            } catch (_: InterruptedException) {
+                // Exact run-end interrupts the worker, while the original card remains open.
+            }
+            HandoffResult.DISMISSED
+        }
+        val original = pool.submit<ToolOutput> {
+            sessions.run(admit("A"), PhoneToolCatalog.HANDOFF, mapOf("reason" to "Review"))
+        }
+        try {
+            assertTrue(cardOpen.await(5, TimeUnit.SECONDS))
+            assertTrue(record.core.duringHandoff(owner) { sessions.joinTakeover(record, owner) })
+            val admitted = admit("A")
+            assertTrue(sessions.run(admitted, PhoneToolCatalog.SCREEN, emptyMap()).isError)
+            val end = checkNotNull(sessions.admitEnd("A", "1"))
+            sessions.settleEnd(end)
+            assertTrue(releases.isEmpty())
+            assertEquals(1, sessions.backgroundHeldSlots())
+        } finally {
+            finishCard.countDown()
+        }
+        original.get(5, TimeUnit.SECONDS)
+        assertTrue(cleaned.await(5, TimeUnit.SECONDS))
+        assertEquals(listOf(owner.taskId), releases)
+        assertEquals(0, sessions.backgroundHeldSlots())
+    }
+
     @Test fun joiningAnOpenHandoffFencesOldRequestsWithoutInterruptingItsCard() {
         assertFalse(screen("A", background = true).isError)
         val record = task("A")

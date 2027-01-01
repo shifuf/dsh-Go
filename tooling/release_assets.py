@@ -45,7 +45,7 @@ CHANNEL_PACKAGES = {"release": "io.github.ccch1mneyyy.dsh_app", "run": "io.githu
 CHANNEL_PREFIX = {"release": "dsh-go", "run": "dsh-run"}
 CHANNEL_TITLE = {"release": "DSH Go", "run": "DSH Run"}
 REPO = "shifuf/dsh-Go"
-VERSION_RE = re.compile(r"^(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\+(\d+))?$")
+VERSION_RE = re.compile(r"^(\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)(?:\+(\d+))?$")
 BADGING_RE = re.compile(r"^package: .*?\bversionCode='(\d*)' versionName='([^']*)'", re.MULTILINE)
 PACKAGE_RE = re.compile(r"^package: .*?\bname='([^']*)'", re.MULTILINE)
 CACHE = pathlib.Path.home() / ".cache" / "dshgo-release" / "apk"

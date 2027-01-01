@@ -114,6 +114,42 @@ class PhoneToolSchemaTest {
             "command" to "pm install -r /sdcard/YunFanLocal/app.apk extra"))))
     }
 
+    @Test fun installApkUsesOneQuotedRootShellCommandAndRejectsShellInput() {
+        assertEquals("pm install -r '/sdcard/YunFanLocal/app.apk'",
+            RootShell.localApkInstallCommand("/sdcard/YunFanLocal/app.apk"))
+        assertEquals("pm install -r '/sdcard/YunFanLocal/app release.apk'",
+            RootShell.localApkInstallCommand("/sdcard/YunFanLocal/app release.apk"))
+        for (path in listOf(
+            "app.apk",
+            "/sdcard/app.zip",
+            "/sdcard/a'b.apk",
+            "/sdcard/a\\b.apk",
+            "/sdcard/$(id).apk",
+            "/sdcard/a;id.apk",
+            "/sdcard/a\n.apk",
+            "/sdcard/a\u007f.apk",
+            "/sdcard/a`id`.apk",
+        ))
+            assertNull(path, RootShell.localApkInstallCommand(path))
+    }
+
+    @Test fun installApkRequiresOneSuccessfulPackageManagerResult() {
+        assertEquals("Success", RootShell.installResult("Success\n"))
+        assertEquals("Success", RootShell.installResult("\n Success \n"))
+        assertEquals("Success", RootShell.installResult("Performing Streamed Install\nSuccess\n"))
+        assertNull(RootShell.installResult("Success\nFailure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]"))
+        assertNull(RootShell.installResult("Success\nSuccess"))
+        assertNull(RootShell.installResult("permission denied"))
+        assertNull(RootShell.installResult("Installer: Success"))
+    }
+
+    @Test fun installApkTimeoutMustStayWithinItsAdvertisedRange() {
+        assertTrue(RootShell.isInstallApkArgs(Args(mapOf("path" to "/sdcard/app.apk", "timeoutMs" to 1_000))))
+        assertTrue(RootShell.isInstallApkArgs(Args(mapOf("path" to "/sdcard/app.apk", "timeoutMs" to 120_000))))
+        assertFalse(RootShell.isInstallApkArgs(Args(mapOf("path" to "/sdcard/app.apk", "timeoutMs" to 999))))
+        assertFalse(RootShell.isInstallApkArgs(Args(mapOf("path" to "/sdcard/app.apk", "timeoutMs" to 120_001))))
+    }
+
     @Test fun advancedModeLocksPackageManagementEvenWhenPmIsSelected() {
         val verdict = ShellGuard.judge(ShellMode.SAFE, "pm install /data/local/tmp/app.apk", setOf("pm"))
         assertTrue(verdict is ShellVerdict.Deny && verdict.reason.contains("包管理"))

@@ -733,6 +733,9 @@ class PhoneCore(
                 PhoneToolCatalog.SHELL -> RootShell.run(env, a).let {
                     Out(it.text, error = it.error, summary = it.summary, decision = it.decision)
                 }
+                PhoneToolCatalog.INSTALL_APK -> RootShell.installApk(env, a).let { output ->
+                    Out(output.text, error = output.error, summary = output.summary, decision = output.decision)
+                }
                 PhoneToolCatalog.APPS -> apps(a, owner)
                 PhoneToolCatalog.OPEN -> if (call.runtimePlan != null)
                     runPlan(call, scope, owner, deadline, deadlineElapsedMs, legacy = true, progress = progress, systemReceipt = systemReceipt)
@@ -1792,6 +1795,11 @@ class PhoneCore(
         if (!current(owner)) return Either.Left(stoppedOut(name))
         if (name == PhoneToolCatalog.SHELL && env.preferBackground() && !RootShell.isLocalApkInstall(a))
             return Either.Left(Out(VIRTUAL_ONLY, error = true, decision = "refused:main"))
+        if (name == PhoneToolCatalog.INSTALL_APK && !RootShell.isInstallApkArgs(a)) {
+            val refusal = Out("请提供手机存储中的完整绝对 APK 路径和可选的整数超时。",
+                error = true, summary = name, decision = "refused:arguments")
+            return Either.Left(refusal)
+        }
         if (name == PhoneToolCatalog.RUN || name in LITERAL_TOOLS && a.provided(literalParameter(name))) {
             val plan = try { parseRuntimePlan(name, a, owner, completion) } catch (e: PlanParseException) {
                 return Either.Left(Out(e.message ?: "计划参数不正确。", error = true, decision = "refused:arguments")) // l10n:keep
@@ -2246,6 +2254,7 @@ class PhoneCore(
         } catch (e: PlanParseException) { Either.Left(e.message ?: "计划参数不正确。") } // l10n:keep
         return when (name) {
             PhoneToolCatalog.APPS, PhoneToolCatalog.NOTIFY, PhoneToolCatalog.CLIPBOARD,
+            PhoneToolCatalog.INSTALL_APK,
             PhoneToolCatalog.CALENDAR_LIST -> Either.Right(emptyList())
             PhoneToolCatalog.OPEN -> Either.Right(if (a.bool("background") == true)
                 listOf(PhoneScreen.MAIN, PhoneScreen.BACKGROUND) else listOf(PhoneScreen.MAIN))
@@ -3277,7 +3286,8 @@ class PhoneCore(
 
         /** The call's own time, not counting waits for the person. */
         fun budgetMs(tool: String): Long = when (tool) {
-            PhoneToolCatalog.ANDROID_SHELL, PhoneToolCatalog.SHELL -> 120_000L
+            PhoneToolCatalog.ANDROID_SHELL, PhoneToolCatalog.SHELL,
+            PhoneToolCatalog.INSTALL_APK -> 120_000L
             PhoneToolCatalog.APPS -> 15_000L
             PhoneToolCatalog.NOTIFY, PhoneToolCatalog.CLIPBOARD -> 10_000L
             PhoneToolCatalog.OPEN, PhoneToolCatalog.INTENT -> 25_000L

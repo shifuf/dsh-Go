@@ -28,12 +28,11 @@ class GuestAgentsModeTest {
             try {
                 GuestSetup.writeAgentsMd(root, phoneStorage = true, phoneControl = true, nativeLocale = locale)
                 val install = File(root, "root/.dsh/AGENTS.md").readLines().single {
-                    it.contains("`mcp__phone__shell`") && it.contains("pm install")
+                    it.contains("`mcp__phone__install_apk`") && it.contains("pm install")
                 }
-                assertTrue(install.contains("`mcp__phone__shell`"))
-                assertTrue(install.contains("`timeoutMs`"))
-                if (locale == "en") assertTrue(install, install.contains("full absolute path"))
-                else assertTrue(install, install.contains("绝对路径传入本机 APK"))
+                assertTrue(install.contains("`mcp__phone__install_apk`"))
+                if (locale == "en") assertTrue(install, install.contains("full absolute phone-storage path"))
+                else assertTrue(install, install.contains("手机存储中的完整绝对路径"))
             } finally { root.deleteRecursively() }
         }
     }

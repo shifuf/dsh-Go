@@ -831,7 +831,7 @@ class PhoneTaskSessions(
                     val ended = if (shouldFinish && task.retired == null) task.pendingFinish ?: task.tasks.finishScope(state.id) else null
                     synchronized(lock) { task.pendingFinish = ended }
                     if (!task.resourcesReleased) releasePhysical(task, task.resourceTaskId,
-                        tryPark = ended != null && shouldFinish && !state.stopped)
+                        tryPark = false)
                     synchronized(lock) { task.journalEnded = true }
                     if (!clearJournal(task)) return@dispatchCleanup
                     synchronized(lock) {

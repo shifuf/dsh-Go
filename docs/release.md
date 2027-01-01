@@ -14,7 +14,7 @@ App 以 APK 分发、不上商店，更新靠 App 自己查 GitHub Releases、�
 
 | 项 | 约定 | 例子 |
 |---|---|---|
-| 版本名 | `app/pubspec.yaml` 的 `version: X.Y.Z[-pre]`，即 versionName；后面的 `+1` 只是占位 | `1.2.0` |
+| 版本名 | Android APK 的 versionName；`app/pubspec.yaml` 保留 Flutter 接受的 `X.Y.Z[-pre]`，GitHub Actions 手动发布输入可单独覆盖 APK 版本名 | `1.2.0`、`2.3.3.1` |
 | 构建号 | Android versionCode，由 `tooling/build-apk.sh` 按构建时间生成，见「构建号」 | `10251234` |
 | tag | `v` + 版本名（不带 `+N`） | `v1.2.0`、`v1.3.0-beta.1` |
 | APK | `dsh-go-<版本名>-<flavor>.apk`，正式版 flavor 固定为 `arm64`；文件名不带 `+N`（GitHub 会改写 `+`） | `dsh-go-1.2.0-arm64.apk` |
@@ -78,7 +78,7 @@ versionCode = (年 - 2026) × 10^8 + MMDDhhmm      时钟固定按 UTC+8
 
 ## 发版步骤
 
-1. **改版本名**：`app/pubspec.yaml` 的 `version:`，版本名按 semver 升；`+1` 不动。之后打的开发包也带新版本名，不会被提示「更新」到这一版。
+1. **设置版本名**：常规三段版本更新 `app/pubspec.yaml` 的 `version:`，版本名按 semver 升，`+1` 不动。GitHub Actions 手动发版若使用 Flutter 不接受的四段数字版本名（例如 `2.3.3.1`），保留 pubspec 版本并在 workflow 输入完整版本名，APK 的 versionName 与 tag 都按该输入生成。之后打的开发包会带 pubspec 中的版本名。
    - **同步使用说明**：按本版界面改动更新 `docs/guide/`，把 `docs/guide/README.md` 的 `> dsh-go X.Y.Z` 改成新版本名，`python3 app/tool/guide_sync.py` 重新生成 App 内置技能，`python3 app/tool/guide_sync.py --check` 通过再打包（它核对入口路径、界面文字、页面链接与版本号）。
 2. **只打包 arm64 正式版**（运行时要先 `runtime/build-runtime.sh arm64-v8a` 产出 `runtime/out/arm64-v8a/`；不带参数会多建一份用不上的 x86_64）。x64 仅供必要的本地模拟器验证，不上传、不放入正式更新清单：
 

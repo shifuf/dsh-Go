@@ -148,6 +148,9 @@ class ReleaseBuildTest(unittest.TestCase):
         self.assertEqual(release_build("1.2.0", None, apks), 10251234)
         self.assertEqual(release_build("1.2.0", 10251234, apks), 10251234)
 
+    def test_fork_apk_version_name(self):
+        self.assertEqual(release_build("2.3.3.1", None, {"arm64": ("2.3.3.1", 10251234)}), 10251234)
+
     def test_flavors_built_at_different_minutes(self):
         with self.assertRaisesRegex(ReleaseError, "different build numbers"):
             release_build("1.2.0", None, {"arm64": ("1.2.0", 10251234), "x64": ("1.2.0", 10251301)})

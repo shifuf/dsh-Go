@@ -9,13 +9,49 @@ internal object RootShell {
     private const val MAX_FILE_BYTES = 1_000_000
 
     fun isLocalApkInstall(args: Args): Boolean {
-        if (!args.onlyKeys("command", "timeoutMs")) return false
+        if (!args.onlyKeys("command", "timeoutMs") || !validTimeout(args)) return false
         val words = literalArguments(args.str("command") ?: return false) ?: return false
         return words.size >= 3 && words[0] in setOf("pm", "/system/bin/pm") &&
             words[1] == "install" &&
             words.drop(2).dropLast(1).none { it.startsWith("/") } &&
             words.last().startsWith("/") && words.last().endsWith(".apk", ignoreCase = true)
     }
+
+    fun installApk(env: PhoneEnv, args: Args): Result {
+        val command = apkInstallCommand(args) ?: return Result(
+            "请提供手机存储中的完整绝对 APK 路径和可选的整数超时。",
+            error = true, summary = PhoneToolCatalog.INSTALL_APK, decision = "refused:arguments",
+        )
+        val output = run(env, command, args.strictInt("timeoutMs"))
+        if (output.error) return output.copy(summary = PhoneToolCatalog.INSTALL_APK)
+        installResult(output.text)?.let {
+            return output.copy(text = it, summary = PhoneToolCatalog.INSTALL_APK)
+        }
+        return output.copy(text = "安装结果未确认，请先核对。\n${output.text}", error = true, decision = "installUnconfirmed")
+    }
+
+    internal fun installResult(text: String): String? {
+        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        return "Success".takeIf { lines.lastOrNull() == it && lines.count { line -> line == it } == 1 }
+    }
+
+    internal fun localApkInstallCommand(path: String?): String? {
+        val apk = path?.takeIf {
+            it.startsWith("/") && it.endsWith(".apk", ignoreCase = true) &&
+                it.none { char -> char == '\\' || char == '\'' || char == '\"' || char == '`' ||
+                    char == '$' || char in ";&|<>*?[]{}#" || char.code < 0x20 || char.code == 0x7f }
+        } ?: return null
+        return "pm install -r '$apk'"
+    }
+
+    fun isInstallApkArgs(args: Args): Boolean = apkInstallCommand(args) != null
+
+    private fun apkInstallCommand(args: Args): String? =
+        if (args.onlyKeys("path", "timeoutMs") && validTimeout(args)) localApkInstallCommand(args.strictText("path"))
+        else null
+
+    private fun validTimeout(args: Args): Boolean = !args.provided("timeoutMs") ||
+        args.strictInt("timeoutMs")?.let { it in 1_000..120_000 } == true
 
     // DND may allow installation, so shell operators and expansions must stay outside this exception.
     private fun literalArguments(command: String): List<String>? {
@@ -24,7 +60,7 @@ internal object RootShell {
         var quote: Char? = null
         for (char in command.trim()) {
             when {
-                char == '\n' || char == '\r' -> return null
+                char.isISOControl() && char != '\t' -> return null
                 quote != null -> {
                     if (char == quote) quote = null
                     else {
@@ -53,7 +89,9 @@ internal object RootShell {
 
     data class Result(val text: String, val error: Boolean = false, val summary: String, val decision: String? = null)
 
-    fun run(env: PhoneEnv, a: Args): Result {
+    fun run(env: PhoneEnv, args: Args): Result = run(env, args.str("command").orEmpty(), args.int("timeoutMs"))
+
+    private fun run(env: PhoneEnv, command: String, requestedTimeoutMs: Int?): Result {
         val mode = env.shellMode()
         if (mode == ShellMode.ORIGINAL) {
             return Result(
@@ -63,7 +101,6 @@ internal object RootShell {
                 decision = "refused:original",
             )
         }
-        val command = a.str("command").orEmpty().trim()
         val shellSummary = command.take(120).replace('\n', ' ')
         if (command.isEmpty()) {
             return Result("command 不能为空。", error = true, summary = shellSummary)
@@ -91,7 +128,7 @@ internal object RootShell {
             ShellVerdict.Allow -> Unit
         }
 
-        val timeoutMs = (a.int("timeoutMs")?.toLong() ?: 20_000L).coerceIn(1_000L, 120_000L)
+        val timeoutMs = (requestedTimeoutMs?.toLong() ?: 20_000L).coerceIn(1_000L, 120_000L)
         val outDir = checkNotNull(env.cacheDir())
         val outFile = File(outDir, ".dsh_shell_${System.nanoTime()}.out")
         val proc = try {

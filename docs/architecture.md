@@ -152,7 +152,7 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
    - *`ui.json` 现状*：`app/lib/ui_config/` 解析完整，当前主要消费点为 `theme.mode`、`composer.quickActions`、`hide.pluginCapsule`、`plugins.seats`（改 parser 前先搜 provider 消费者；`app/assets/skills/dsh-go-ui/schema.json` 须与 `app/lib/ui_config/ui_config_schema.dart` 同步）。
 3. **手机操控流**：引擎发出 MCP 工具调用 → 三端分叉执行并按任务所有者结算，**失败结果不自动跨路线重放**：
    - Android：`PhoneGuest.kt` 写入 `/opt/dsh-app/phone/{relay.cjs,phone.patch.yml}` 挂载 MCP → `McpServer`/`PhonePlugin`（`dsh/phone`）→ `PhoneCore`/`PhoneTasks` → **`SafetyGate`（最终审批门）** → `a11y/`（无障碍+OCR+浮层）/ `background/`（Shizuku/ADB 虚拟屏）/ `shell/`。诊断预设按 `/opt/dsh` 中实际安装的包选择原生工具注册器或旧执行器，升级与回退均保留禁用继承工具、完整 persona 和不注入运行时上下文的约束。
-   - Android 14+ 默认使用内置虚拟屏，不打扰模式的通道选择与保持授权分别保存。应用启动、读屏、按键和计划走后台屏，主屏操作及一般 Shell 命令在执行前拒绝；用户要求安装本机 APK 时，仅允许一条 `pm install` 命令和一个绝对 APK 路径，并继续执行 Root Shell 的既有终端权限检查。用户可主动接管，任务结束按返回设置处理。应用查询和三条启动路径共用 `SystemAppLaunches.kt`，隐藏桌面别名的应用仍可通过启用且导出的 `MAIN` 界面启动。聊天页右上角 `phone_monitor.dart` 按当前会话显示操作状态，应用内预览从 `BackgroundPreview` 按任务取帧，收起或归属变化时退订。虚拟屏任务隐藏系统悬浮条，审批和接管由独立窗口处理。交互参考 [agent-vscreen](https://github.com/kilolonion/agent-vscreen) 的按需预览与 [Eta](https://github.com/Mangi-11/Eta) 的胶囊和等比画面。
+   - Android 14+ 默认使用内置虚拟屏，不打扰模式的通道选择与保持授权分别保存。应用启动、读屏、按键和计划走后台屏，主屏操作及一般 Shell 命令在执行前拒绝；对话安装手机本地 APK 时用专用 `install_apk` RootShell 工具执行单条安装命令，并保留高危终端权限检查。AI 聊天的精确引擎回合结束时释放该 run 的后台屏和应用，伙伴屏按伙伴域和本地会话生命周期独立清理；已受理的用户接管会先排空交接动作，再清理该回合资源。应用查询和三条启动路径共用 `SystemAppLaunches.kt`，隐藏桌面别名的应用仍可通过启用且导出的 `MAIN` 界面启动。聊天页右上角 `phone_monitor.dart` 按当前会话显示操作状态，应用内预览从 `BackgroundPreview` 按任务取帧，收起或归属变化时退订。虚拟屏任务隐藏系统悬浮条，审批和接管由独立窗口处理。交互参考 [agent-vscreen](https://github.com/kilolonion/agent-vscreen) 的按需预览与 [Eta](https://github.com/Mangi-11/Eta) 的胶囊和等比画面。
    - iOS：`runtime/ios/phone/`（+ `browser/`、`system/`）→ `IOSPhoneBridge`/`IOSPhoneRunner` + `IOSPhoneTaskConsent`（首次前台授权最长 30 分钟；离屏尝试 iOS 26 `ContinuedRun`）→ CoreDevice 或签名独立 `PhoneRunner/`（XCTest）。
    - HarmonyOS：`app/ohos/entry/src/main/ets/phone/` 系统操作（应用/系统页/提醒/剪贴板），无跨 App 读屏。
    - Android caller 扩展按运行时 manifest 的 `dsh-mcp-client.diff`（兼容旧 caller 补丁名）启用，再与 MCP 服务端协商。工具批次捕获 Agent/turn，PTC 嵌套调用保留父目标和取消信号；仅未确认的 run-end 请求可重试，已接纳工具调用不重放。对应 `runtime/tests/phone-caller-context.test.mjs`、`runtime/tests/phone-caller-batch.mjs`。
@@ -280,7 +280,7 @@ OpenAI 官方登录（`openai-siwc`）由 `app/assets/engine/auth/siwc/provider.
 | 分组 | 工作流 | 职责 |
 |---|---|---|
 | **通用 CI 与准入** | `ci.yml`、`pr-gate.yml`、`goldens.yml` | PR 按路径筛选 / `main` 全量验证（含文档卫生门禁，看 `CI OK`）、自动关闭外部 PR、手动渲染 golden |
-| **Android 运行时与发布** | `runtime.yml`、`tawcroot-compat.yml`、`release-apk.yml`、`phone-delay-benchmark.yml` | Linux 构建 rootfs 运行时并交给 Windows self-hosted runner 制作/签名 APK、tawcroot 兼容检查、手机操控延迟基准 |
+| **Android 运行时与发布** | `runtime.yml`、`tawcroot-compat.yml`、`release-apk.yml`、`phone-delay-benchmark.yml` | GitHub-hosted Actions 构建 rootfs 并制作/签名 arm64 APK，tawcroot 兼容检查、手机操控延迟基准 |
 | **iOS 验证** | `ios-compile.yml`、`ios-guest.yml`、`ios-ui-tour.yml` | 模拟器/未签名 IPA 与嵌入式引擎回归、iSH guest 策略与构建、iOS UI 巡检 |
 | **HarmonyOS 构建** | `ohos-compile.yml`、`ohos-hap.yml`、`ohos-release-dispatch.yml` | macOS 编译 Dart AOT 产物（监听 `main`/`ohos/**` 等）、公开未签名 HAP 组装、发版派发 |
 | **macOS 桌面端构建** | `desktop-macos.yml` | macos-26 上打两种芯片的 `.dmg`，安装 Apple 芯片那份并走查（主机启动、红绿灯、全屏、关窗与退出），截图存产物；推 `macos/**` 分支也会触发 |

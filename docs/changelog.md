@@ -2,6 +2,18 @@
 
 每个版本先中文、后英文。发版时把对应版本的正文（不含版本标题）作为 Release 正文，见 `docs/release.md`。
 
+## 2.3.3.1 · 2027-01-02
+
+### 中文
+
+- **手机操控** AI 对话回合结束后及时关闭该任务的后台虚拟屏与应用，释放失败仍可重试；需要用户接管时安全保留交接流程。
+- **APK 安装** 对话中的手机工具新增 RootShell 本地 APK 直接安装入口。不打扰模式下无需打开文件管理器或安装器界面，终端权限与 root 授权仍按原规则检查。
+
+### English
+
+- **Phone control** Releases a task's virtual display and its apps when an AI conversation run ends. Failed cleanup stays retryable, and user handoff retains its existing screen transfer flow.
+- **APK installs** Adds a dedicated RootShell tool for installing local APKs from chat. Do Not Disturb no longer requires opening a file manager or installer UI. Existing terminal mode and root authorization checks still apply.
+
 ## 2.3.3 · 2026-12-23
 
 ### 中文

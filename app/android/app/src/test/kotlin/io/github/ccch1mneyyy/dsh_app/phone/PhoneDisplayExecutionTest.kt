@@ -104,21 +104,37 @@ class PhoneDisplayExecutionTest {
         assertFalse(rootRunnerReached)
     }
 
-    @Test fun dndAllowsDirectLocalApkInstallToReachRootShellPolicy() {
+    @Test fun dndInstallApkRoutesDirectlyToRootShellWithoutAScreenLease() {
         val task = PhoneTasks()
         var rootShellCalls = 0
         val core = core(task, preferBackground = true) { rootShellCalls++ }
+        val owner = (task.begin() as PhoneTasks.Begin.Go).owner
+        val args = mapOf("path" to "/sdcard/YunFanLocal/update.apk")
+        val prepared = core.prepareCall(PhoneToolCatalog.INSTALL_APK, args, owner)
+        assertTrue(prepared is Either.Right)
+        assertEquals(emptyList<PhoneScreen>(), (prepared as Either.Right).value.screens)
+        val result = core.call(PhoneToolCatalog.INSTALL_APK, args)
+        assertTrue(result.isError)
+        assertFalse(result.text.contains("不打扰模式"))
+        assertEquals(1, rootShellCalls)
+    }
 
-        for (path in listOf(
-            "/sdcard/Download/DSH-Go/dsh-go-2.2.0.apk",
-            "/sdcard/YunFanLocal/dsh-go.apk",
+    @Test fun installApkRejectsUnexpectedOrUnsafePathArgumentsBeforeRootShell() {
+        val task = PhoneTasks()
+        var rootShellCalls = 0
+        val core = core(task, preferBackground = true) { rootShellCalls++ }
+        val owner = (task.begin() as PhoneTasks.Begin.Go).owner
+
+        for (args in listOf(
+            mapOf<String, Any?>("path" to "/sdcard/app.apk", "command" to "id"),
+            mapOf("path" to "/sdcard/a;id.apk"),
+            mapOf("path" to 42),
+            mapOf("path" to "/sdcard/app.apk", "timeoutMs" to "20000"),
         )) {
-            val output = core.call(PhoneToolCatalog.SHELL, mapOf("command" to "pm install -r $path"))
-
-            assertTrue(output.isError)
-            assertFalse(output.text.contains("不打扰模式"))
+            assertTrue(core.prepareCall(PhoneToolCatalog.INSTALL_APK, args, owner) is Either.Left)
+            assertTrue(core.call(PhoneToolCatalog.INSTALL_APK, args).isError)
         }
-        assertEquals("the scoped installs should reach the existing terminal permission check", 2, rootShellCalls)
+        assertEquals(0, rootShellCalls)
     }
 
     @Test fun abandonedBodyCannotCaptureNewASerialAtFirstSay() {

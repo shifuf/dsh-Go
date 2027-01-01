@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version name, without a leading v (1.2.0, 1.3.0-beta.1)
+        description: Version name, without a leading v (1.2.0, 2.3.3.1, 1.3.0-beta.1)
         required: true
         type: string
       upload_release:
@@ -197,6 +197,7 @@ jobs:
         run: |
           name="${FROM_INPUT#v}"
           [ -n "$name" ] || { echo 'No version name' >&2; exit 1; }
+          [[ "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.-]+)?$ ]] || { echo "Invalid version name: $name" >&2; exit 1; }
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
       # Reuse this fork's credited pack from its published APK.
@@ -220,6 +221,15 @@ jobs:
           PY
           python3 -I tooling/companion_pack.py place "$RUNNER_TEMP/companion-pack.zip"
           rm -rf "$source" "$RUNNER_TEMP/companion-pack.zip"
+
+      - name: Run Android and release metadata tests
+        working-directory: app
+        run: |
+          cd android
+          gradle --stacktrace :app:testArm64DebugUnitTest -x :app:compileFlutterBuildArm64Debug
+          cd ..
+          flutter test test/update/version_test.dart --no-pub
+          PYTHONPATH=..:../tooling python3 -m unittest test_release_assets.ReleaseBuildTest test_release_runtime_artifacts.ReleaseRuntimeArtifactTest
 
       # The keystore lives only for this job. RUNNER_TEMP is per-job and the
       # runner wipes it; the cleanup step removes the file earlier anyway.
@@ -301,7 +311,15 @@ jobs:
           VERSION_NAME: ${{ steps.version.outputs.name }}
         run: |
           set -euo pipefail
-          python3 tooling/release_assets.py --version "$VERSION_NAME" --out release-dist --delta-from 0
+          awk -v version="$VERSION_NAME" '
+            $0 ~ /^## / && found { exit }
+            index($0, "## " version " ") == 1 { found = 1 }
+            found { print }
+          ' docs/changelog.md > release-notes.md
+          grep -q '^### 中文$' release-notes.md
+          grep -q '^### English$' release-notes.md
+          test -s release-notes.md
+          python3 tooling/release_assets.py --version "$VERSION_NAME" --notes release-notes.md --out release-dist --delta-from 0
 
       # Android generates a fresh debug key when none exists, and a beta build
       # signed with that one would not install over an earlier beta build. Use
@@ -353,6 +371,7 @@ jobs:
             echo "out=$out"
           } >> "$GITHUB_OUTPUT"
           cat "$out/SHA256SUMS"
+          cp release-notes.md "$out/release-notes.md"
 
       - name: Remove the signing key
         if: always()
@@ -366,6 +385,7 @@ jobs:
             ${{ steps.assets.outputs.out }}/dsh-go-*.apk
             ${{ steps.assets.outputs.out }}/SHA256SUMS
             ${{ steps.assets.outputs.out }}/update.json
+            ${{ steps.assets.outputs.out }}/release-notes.md
           retention-days: 14
 
   publish:
@@ -404,20 +424,24 @@ jobs:
           source_sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACT_RUN_ID" --jq '.head_sha')"
           echo "sha=$source_sha" >> "$GITHUB_OUTPUT"
 
-      - name: Create the GitHub Release
+      - name: Create a draft GitHub Release
         env:
           GH_TOKEN: ${{ secrets.DSH_RELEASE_GITHUB_TOKEN }}
           VERSION_NAME: ${{ inputs.version }}
           SOURCE_COMMIT: ${{ steps.source.outputs.sha }}
+          APK_DIR: release-artifact
         run: |
           set -euo pipefail
-          if ! gh release view "v$VERSION_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
-              -f tag_name="v$VERSION_NAME" \
-              -f target_commitish="$SOURCE_COMMIT" \
-              -f name="DSH Go $VERSION_NAME" \
-              -F generate_release_notes=true
+          if gh release view "v$VERSION_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v$VERSION_NAME already exists" >&2
+            exit 1
           fi
+          gh release create "v$VERSION_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$SOURCE_COMMIT" \
+            --title "DSH Go $VERSION_NAME" \
+            --notes-file "$APK_DIR/release-notes.md" \
+            --draft
 
       - name: Upload the APK and release metadata
         env:
@@ -430,3 +454,4 @@ jobs:
           assets=("$APK_DIR"/dsh-go-"$VERSION_NAME"-arm64*.apk)
           assets+=("$APK_DIR/SHA256SUMS" "$APK_DIR/update.json")
           gh release upload "v$VERSION_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit "v$VERSION_NAME" --repo "$GITHUB_REPOSITORY" --notes-file "$APK_DIR/release-notes.md" --draft=false
