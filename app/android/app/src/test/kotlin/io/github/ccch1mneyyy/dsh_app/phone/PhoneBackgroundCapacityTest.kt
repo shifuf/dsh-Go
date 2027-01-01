@@ -198,7 +198,7 @@ class PhoneBackgroundCapacityTest {
             val old = checkNotNull(f.task("A").tasks.activeOwner())
             val attempts = mutableListOf<Long>()
             var prepares = 0
-            f.cleanup = { attempts += it; check(attempts.size > 1) }
+            f.cleanup = { attempts += it; check(attempts.size > 2) }
             f.end("A")
             f.prepare = { _, _ -> prepares++; null }
             fun screen(call: String) = f.sessions.run(f.sessions.admit(PhoneCaller("A", "next", call, 1)),
@@ -286,17 +286,15 @@ class PhoneBackgroundCapacityTest {
     }
 
     @Test fun aFailedStopOrScreenOffCleanupNeverReopensTheRetiredRunOrItsDriver() {
-        for (screenOff in listOf(false, true)) Fixture(park = { true }).use { f ->
-            val call = f.sessions.admit(null)
-            assertFalse(f.sessions.run(call, PhoneToolCatalog.SCREEN, mapOf("background" to true)).isError)
-            val original = checkNotNull(call.task)
+        for (screenOff in listOf(false, true)) Fixture().use { f ->
+            assertFalse(f.open("chat").isError)
+            val original = f.task("chat")
             val old = checkNotNull(original.tasks.activeOwner())
-            f.sessions.finish(original)
             f.cleanup = { error("still present") }
             if (screenOff) f.sessions.stopAll("screen off", PhoneTasks.StopSource.SCREEN_OFF)
-            else assertTrue(f.sessions.stopParked(old.taskId))
+            else assertTrue(f.sessions.stop(original, "test cleanup"))
             assertFalse(original.tasks.isCurrent(old))
-            assertEquals(true, f.sessions.parkedDisplay(old.taskId)?.get("cleanupFailed"))
+            assertTrue(original.cleanupFailed)
             assertEquals(1, f.sessions.backgroundHeldSlots())
             var prepares = 0
             f.prepare = { _, _ -> prepares++; null }
@@ -304,6 +302,7 @@ class PhoneBackgroundCapacityTest {
             val result = f.sessions.run(later, PhoneToolCatalog.SCREEN, mapOf("background" to true))
             assertTrue(result.isError)
             assertEquals(0, prepares)
+            assertEquals(1, f.sessions.backgroundHeldSlots())
         }
     }
 
