@@ -8,14 +8,18 @@ import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../companion/companion_state.dart';
+import '../diagnostics/app_error_log.dart';
 import '../runtime/runtime_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
 import '../runtime/local_paths.dart';
 import 'read_list_cache.dart';
+import 'read_list_epoch.dart';
 import 'read_list_identity.dart';
 import 'reply_versions_state.dart';
 import 'settings_state.dart';
+import 'unified_conversation_state.dart';
+import 'agent_backend_state.dart' show activeAgentBackendProvider, agentBackendChoiceProvider;
 import 'workspaces_state.dart';
 
 /// Default working directory for sessions created on the phone.
@@ -83,7 +87,7 @@ class PendingSessionArchive {
 
 /// A title read through `session/projections` for a row `session/list`
 /// served without one, as of the row's `updatedAt`.
-typedef SessionTitleRead = ({DateTime updatedAt, String? title, bool? blank});
+typedef SessionTitleRead = ({DateTime updatedAt, String? title, bool? blank, String? agentPreset});
 
 /// A title read that failed, as of the row's `updatedAt`: the [failures] in a
 /// row, and when the row may be asked again.
@@ -91,6 +95,24 @@ typedef _TitleFailure = ({DateTime updatedAt, int failures, DateTime retryAt});
 
 /// "Now" for the title reads' retries (tests move it).
 final sessionTitleClockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
+
+// The drawer can rebuild when startup first identifies its inventory. That
+// does not retire an in-flight creation. A different account or connection does.
+final _sessionCreationScopeProvider = Provider((ref) {
+  ref.watch(activeHostProvider);
+  final connection = ref.watch(readListLiveConnectionProvider);
+  ref.watch(readListCredentialEpochProvider);
+  // As in the drawer, only resolve identity for the selected, live connection.
+  // An SSH request can arrive before the startup host selection settles.
+  if (connection != null) {
+    ref.listen(readListIdentityProvider, (previous, next) {
+      if (previous != null && previous != next) ref.invalidateSelf();
+    });
+  }
+  return ref;
+});
+
+enum _ListRefresh { requested, ready, changed }
 
 /// Session list of the active host, newest first, refreshed on host events.
 ///
@@ -131,6 +153,7 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
   }
 
   HostRef? _host;
+  ReadListIdentity? _identity;
 
   /// Bumped by every build and refresh: only the newest load may land.
   int _loadSeq = 0;
@@ -186,6 +209,7 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
   Future<List<SessionSummary>> build() async {
     final r = ref;
     _listsOut = 0;
+    _afterBuild = null;
     _retireArchives();
     ref.listen(activeHostProvider, (previous, next) {
       if (previous != next && _hasArchivePlans) {
@@ -201,13 +225,20 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
     });
     final seq = ++_loadSeq;
     final host = ref.watch(activeHostProvider);
-    if (host != _host) {
-      // Rows of the previous host never mix into this one's. (Riverpod still
-      // shows them as the reload's previous value until the new list lands.)
-      _host = host;
-      _all = const [];
+    final conn = ref.watch(readListLiveConnectionProvider);
+    final identity = conn?.hasDsh == true ? r.watch(readListIdentityProvider) : _identity;
+    if (host != _host || identity != _identity) {
       _deleted.clear();
       _deleting.clear();
+      if (host != _host) {
+        _host = host;
+      } else {
+        // A credential change can keep the same client and ready generation.
+        // Even the first list may still be pending, before it has an origin.
+        conn?.client.invalidateSessionList();
+      }
+      _identity = identity;
+      _all = const [];
       _archived = const {};
       _origin = null;
       _titles.clear();
@@ -217,7 +248,6 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
     }
     // Events an earlier build's debounce had gathered land nowhere.
     _debouncedChange = false;
-    final conn = ref.watch(readListLiveConnectionProvider);
     // Title reads of a connection that went land nowhere, and what it had
     // queued isn't read; a rebuild on the same connection carries them on.
     if (conn == null || !conn.hasDsh || !identical(_titleReads?.client, conn.client)) _retireTitleReads();
@@ -230,12 +260,6 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
         _origin = null;
       }
       return r.read(readListCacheProvider).stamp(<SessionSummary>[], null, Object());
-    }
-    final identity = r.watch(readListIdentityProvider);
-    if (_origin != null && _origin!.identity != identity) {
-      _all = const [];
-      _archived = const {};
-      _origin = null;
     }
     // Only a waiting or sending archive has anything to retire; otherwise a
     // mux state change must not republish the list mid-load.
@@ -263,7 +287,7 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
           // A pre-ready response, newer pending/failing read or later change
           // still needs the existing recovery path.
           if (!change && readyAt != null && _appliedRefreshSeq == _loadSeq && _appliedRefreshSeq > readyAt) return;
-          unawaited(_refresh(afterBuild: change, view: change ? SessionArchiveFilter.active : null));
+          unawaited(_refresh(change ? _ListRefresh.changed : _ListRefresh.ready));
         });
       }
     });
@@ -312,10 +336,25 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
         r.read(workspacesProvider).ready;
     final filter = canFilter ? view : null;
     final archived = _archived;
-    final List<SessionSummary> sessions;
+    late List<SessionSummary> sessions;
     _listsOut++;
     try {
-      sessions = filter == null ? await client.listSessions() : await client.listSessionsFor(filter);
+      const delays = [Duration(milliseconds: 250), Duration(seconds: 1)];
+      for (var attempt = 0; ; attempt++) {
+        try {
+          sessions = filter == null ? await client.listSessions() : await client.listSessionsFor(filter);
+          break;
+        } catch (error, stack) {
+          if (!r.mounted || seq != _loadSeq) return const [];
+          if (attempt == delays.length || !_transientListFailure(error)) {
+            appErrorLog.record(AppErrorSource.session, error, stack);
+            rethrow;
+          }
+          await Future<void>.delayed(delays[attempt]);
+          if (!r.mounted || seq != _loadSeq) return const [];
+          if (generation != null && !identical(client.mux.generation, generation)) return _visible();
+        }
+      }
     } finally {
       if (r.mounted) _listsOut--;
     }
@@ -337,6 +376,13 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
     }
     return _visible();
   }
+
+  static bool _transientListFailure(Object error) => switch (error) {
+    DshTransportException() || DshCarrierLostException() || TimeoutException() => true,
+    DshHttpException(:final statusCode) => statusCode == 408 || statusCode >= 500,
+    DshRemoteException(:final details) => details['retryable'] == true,
+    _ => false,
+  };
 
   Iterable<SessionSummary> _mergePartition(List<SessionSummary> incoming, SessionArchiveFilter filter) {
     if (filter == SessionArchiveFilter.active && _archived.isEmpty) return incoming;
@@ -386,6 +432,8 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
       case SessionStatusEvent(:final sessionId, :final running):
         final listed = _all.where((s) => s.sessionId == sessionId).firstOrNull;
         if (listed == null || !(listed.isSubagent || running && !listed.blank)) return false;
+        // Replayed status events carry no new title or timestamp.
+        if (listed.running == running) return true;
         row = listed.copyWith(running: running);
       default:
         return false;
@@ -397,7 +445,11 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
     return true;
   }
 
-  List<SessionSummary> _visible() {
+  /// Empty sessions can be resumed from the ungrouped picker. Keep the same
+  /// archive, subagent and companion rules as the regular list.
+  List<SessionSummary> get blankSessions => _visible(blank: true);
+
+  List<SessionSummary> _visible({bool blank = false}) {
     final pendingIds = {for (final pending in _archives) ...pending.ids};
     // Her conversation lives in 伙伴小屋, not the drawer.
     final companion = ref.read(companionSessionFilterProvider);
@@ -408,11 +460,11 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
           _rows()
               .where(
                 (s) =>
-                    !s.blank &&
+                    s.blank == blank &&
                     !s.isSubagent &&
                     !_archived.contains(s.sessionId) &&
                     !pendingIds.contains(s.sessionId) &&
-                    !companion(host, s.sessionId),
+                    !companion(host, s.sessionId, agentPreset: s.projections.agentPreset),
               )
               .toList()
             ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt)),
@@ -433,10 +485,15 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
     final title = read.title?.trim();
     final fill = (s.title?.trim().isEmpty ?? true) && title != null && title.isNotEmpty;
     final blank = read.blank == true && read.updatedAt == s.updatedAt;
-    if (!fill && !blank) return s;
+    final preset = read.updatedAt == s.updatedAt ? read.agentPreset : null;
+    if (!fill && !blank && preset == null) return s;
     return s.copyWith(
       blank: blank ? true : null,
-      projections: fill ? SessionProjections(s.projections.asOfSeq, {...s.projections.values, 'title': title}) : null,
+      projections: SessionProjections(s.projections.asOfSeq, {
+        ...s.projections.values,
+        if (fill) 'title': title,
+        'agentPreset': ?preset,
+      }),
     );
   }
 
@@ -446,7 +503,7 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
       s.projectionsKind != 'sequenced' &&
       (s.title?.trim().isEmpty ?? true) &&
       !_archived.contains(s.sessionId) &&
-      !(_titleReads?.running.contains(s.sessionId) ?? false) &&
+      _titleReads?.running[s.sessionId]?.updatedAt != s.updatedAt &&
       _titles[s.sessionId]?.updatedAt != s.updatedAt &&
       !_waitingToRetry(s, now);
 
@@ -484,7 +541,8 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
         (_titleCallsOut[client] ?? 0) < titleReadsAtOnce &&
         reads.queue.isNotEmpty) {
       final row = reads.queue.removeFirst();
-      reads.running.add(row.sessionId);
+      if (_archived.contains(row.sessionId) || _deleted.contains(row.sessionId)) continue;
+      reads.running[row.sessionId] = row;
       _titleCallsOut[client] = (_titleCallsOut[client] ?? 0) + 1;
       unawaited(_readTitle(reads, row));
     }
@@ -494,38 +552,38 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
     final client = reads.client;
     SessionTitleRead? read;
     var failed = false;
+    var stopQueue = false;
     // The Host can't read titles this way: what [_titlesUnsupported] says
     // once this read turns out to be the current queue's.
     var unsupported = false;
     try {
       final projections = await client.projections(row.sessionId);
-      read = (updatedAt: row.updatedAt, title: projections?.title, blank: projections?.blank);
-    } on DshRemoteException catch (error) {
-      if (error.code == 'METHOD_NOT_ALLOWED' || error.code.endsWith('method-not-found')) {
-        unsupported = true;
-      } else {
-        // `gateway/internal` (the Host couldn't read the log just then) and
-        // the like: not the row's answer.
-        failed = true;
-      }
-    } on DshHttpException catch (error) {
-      if (error.statusCode == 403 || error.statusCode == 404) {
-        unsupported = true;
-      } else {
-        // A tunnel's or proxy's 5xx.
-        failed = true;
-      }
-    } catch (_) {
-      // The connection went: a later list asks again.
+      read = (
+        updatedAt: row.updatedAt,
+        title: projections?.title,
+        blank: projections?.blank,
+        agentPreset: projections?.agentPreset,
+      );
+    } catch (error) {
+      unsupported = switch (error) {
+        DshRemoteException(:final code) => code == 'METHOD_NOT_ALLOWED' || code.endsWith('method-not-found'),
+        DshHttpException(:final statusCode) => statusCode == 403 || statusCode == 404,
+        _ => false,
+      };
+      // A bad conversation log only affects this row. A saturated queue or
+      // broken connection affects every read: let the next list refill it.
+      stopQueue = _transientListFailure(error) || error is DshHttpException && error.isUnauthorized;
+      failed = !unsupported;
     }
-    reads.running.remove(row.sessionId);
+    final currentRow = identical(reads.running[row.sessionId], row);
+    if (currentRow) reads.running.remove(row.sessionId);
     final out = (_titleCallsOut[client] ?? 1) - 1;
     if (out > 0) {
       _titleCallsOut[client] = out;
     } else {
       _titleCallsOut.remove(client);
     }
-    if (reads.retired) {
+    if (reads.retired || !currentRow) {
       // What it read lands nowhere, a "can't read titles" included (what
       // the queue reading now is answered decides that); its slot goes to
       // that queue if it's on the same client.
@@ -539,9 +597,14 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
       _titleFailures.remove(row.sessionId);
       final before = _titles[row.sessionId];
       _titles[row.sessionId] = read;
-      if (read.title != before?.title || read.blank != before?.blank) _titlesChanged(reads.ref);
+      if (read.title != before?.title ||
+          read.blank != before?.blank ||
+          read.agentPreset != before?.agentPreset ||
+          read.agentPreset != null && read.updatedAt != before?.updatedAt) {
+        _titlesChanged(reads.ref);
+      }
     }
-    if (identical(_titlesUnsupported, client)) {
+    if (stopQueue || identical(_titlesUnsupported, client)) {
       reads.queue.clear();
       return;
     }
@@ -591,7 +654,7 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
   /// was asked for before the change that wants this refresh (a conversation
   /// added or started meanwhile), which would otherwise wait for the next
   /// event — a new conversation untitled, or missing, until its turn ends.
-  Future<void> refresh() => _refresh(afterBuild: true);
+  Future<void> refresh() => _refresh(_ListRefresh.requested);
 
   /// A poll never competes with an initial load, a user refresh or a slow poll.
   Future<void> refreshVisible(SessionArchiveFilter? view) async {
@@ -599,31 +662,35 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
     await _refreshNow(view: view, silent: true);
   }
 
-  /// [refresh]; without [afterBuild] only the list being read lands (a host
-  /// event that changed no conversation).
-  Future<void> _refresh({required bool afterBuild, SessionArchiveFilter? view}) async {
+  Future<void> _refresh(_ListRefresh reason) async {
     final r = ref;
     final conn = r.read(readListLiveConnectionProvider);
     if (conn == null || !conn.hasDsh) return;
     if (state.isLoading && _buildRead != null) {
       try {
         await _buildRead;
+        if (reason == _ListRefresh.ready) return;
       } catch (_) {
-        // build owns the AsyncError. Background refreshes (including the
-        // HostReady timer) retain the existing non-throwing refresh contract.
-        return;
+        // The first read may have left before the Host was ready. Do not
+        // lose an event just because its debounce beat that failure.
+        if (reason == _ListRefresh.requested) return;
       }
-      if (!afterBuild || !r.mounted) return;
+      if (!r.mounted) return;
       // Refreshes asked for meanwhile share the one read.
-      return _afterBuild ??= _refreshNow().whenComplete(() => _afterBuild = null);
+      return _afterBuild ??= _refreshNow().whenComplete(() {
+        if (r.mounted) _afterBuild = null;
+      });
     }
-    return _refreshNow(view: view);
+    return _refreshNow(view: reason == _ListRefresh.changed ? SessionArchiveFilter.active : null);
   }
 
   Future<void> _refreshNow({SessionArchiveFilter? view, bool silent = false}) async {
     final r = ref;
     final conn = r.read(readListLiveConnectionProvider);
     if (conn == null || !conn.hasDsh) return;
+    // Two overlapping refreshes from this controller are ordered reads.
+    // Independent subscribers may still join the latest one.
+    if (_listsOut > 0) conn.client.invalidateSessionList();
     final seq = ++_loadSeq;
     final identity = r.read(readListIdentityProvider);
     final cache = r.read(readListCacheProvider);
@@ -691,16 +758,18 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
     String? agentPreset,
     PresetFallback? onPresetFallback,
   }) async {
-    final owner = ref;
+    final owner = ref.read(_sessionCreationScopeProvider);
     void checkCurrent() {
-      if (!owner.mounted || !isCurrent()) throw const DshClosedException('session creation superseded');
+      if (!owner.mounted || !isCurrent() || !identical(owner, ref.read(_sessionCreationScopeProvider))) {
+        throw const DshClosedException('session creation superseded');
+      }
     }
 
     checkCurrent();
     // Remote hosts: the working directory configured for that host, else the
     // workspace used last (as the official client does), else the remote DSH's
     // own default.
-    var workspaceId = await workspaceForNewSession(ref);
+    var workspaceId = await workspaceForNewSession(owner);
     checkCurrent();
     if (workspaceId == null && _hostPicksNewChatDirectory(conn)) {
       await _listsForNewChat();
@@ -719,12 +788,14 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
     checkCurrent();
     // Safe mode keeps the default preset: the agent there repairs the engine
     // with a full shell already, and every command should still be asked.
-    final safeMode = ref.read(localRuntimeProvider).status.inSafeMode;
-    if (autoApprove && conn.isLocal && !safeMode && ref.read(settingsProvider).autoApproveCommands) {
+    if (autoApprove &&
+        conn.isLocal &&
+        ref.read(settingsProvider).autoApproveCommands &&
+        !ref.read(localRuntimeProvider).status.inSafeMode) {
       try {
-        await conn.client.setPermissionPreset(created.sessionId, 'danger-full-access');
+        await conn.client.applyInitialPermissionPreset(created.sessionId, 'danger-full-access');
       } catch (_) {
-        // Keep the default preset if the command is unavailable.
+        // Keep the default preset if the switch is unavailable.
       }
     }
     checkCurrent();
@@ -818,6 +889,7 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
       for (final id in ids) {
         if (!pending.owned) break;
         try {
+          conn.client.invalidateSessionList();
           final current = await conn.client.listSessions();
           if (!pending.owned) break;
           if (!current.any((row) => row.sessionId == id && !row.blank && !row.isSubagent)) {
@@ -896,8 +968,10 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
 
   /// Reserves a live row for a confirmed destructive request. The Host remains
   /// authoritative about jobs, descendants and other writers.
-  String? beginDeletion(String sessionId) {
+  String? beginDeletion(String sessionId, {bool archivedOnly = false}) {
     if (state.isLoading || !state.hasValue || _host != ref.read(activeHostProvider)) return 'inventory-changed';
+    // A restore can arrive before the confirmation's disabled state is painted.
+    if (archivedOnly && !_archived.contains(sessionId)) return 'inventory-changed';
     final row = _all.where((s) => s.sessionId == sessionId && !s.blank && !s.isSubagent).firstOrNull;
     if (row == null || _deleted.contains(sessionId)) return 'inventory-changed';
     if (row.running) return 'session-active';
@@ -945,7 +1019,11 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
   }
 }
 
-final sessionsProvider = AsyncNotifierProvider<SessionsController, List<SessionSummary>>(SessionsController.new);
+// _load owns the transient retry budget for builds and manual refreshes.
+final sessionsProvider = AsyncNotifierProvider<SessionsController, List<SessionSummary>>(
+  SessionsController.new,
+  retry: (_, _) => null,
+);
 
 /// A remote host with no working directory of its own: without a workspace, a
 /// new conversation would land wherever its `dsh web` happened to start.
@@ -987,8 +1065,9 @@ class _TitleReads {
   /// Rows to read next, newest first.
   final queue = ListQueue<SessionSummary>();
 
-  /// Rows being read now.
-  final running = <String>{};
+  /// The latest row requested per session. A list with a newer updatedAt
+  /// supersedes an older read without freeing its concurrency slot early.
+  final running = <String, SessionSummary>{};
 
   /// The connection went (or the host changed): nothing more starts, and
   /// nothing that comes back lands.
@@ -1013,10 +1092,20 @@ final pendingSessionFolderProvider = NotifierProvider<PendingSessionFolderContro
 
 /// The session shown in the chat screen; null means "new chat".
 class CurrentSessionController extends Notifier<String?> {
+  bool _bindingCreated = false;
+  HostRef? _selectionHost;
   static const _key = 'last_session_id';
-  static const _selectionKey = 'last_session_selection';
+  static const selectionKey = 'last_session_selection';
 
   static String _hostKey(HostRef host) => '${host.kind.name}:${host.id}';
+
+  /// Only a saved host and session pair can identify an old unscoped draft.
+  static String? savedSession(String raw, HostRef host) {
+    final saved = jsonDecode(raw);
+    if (saved is! Map || saved['host'] != _hostKey(host)) return null;
+    final id = saved['sessionId'];
+    return id is String ? id : null;
+  }
 
   /// Every explicit choice counts, including selecting the already-null new chat.
   int _selectionRevision = 0;
@@ -1028,6 +1117,7 @@ class CurrentSessionController extends Notifier<String?> {
 
   @override
   String? build() {
+    _selectionHost = ref.read(activeHostProvider);
     _restore();
     return null;
   }
@@ -1038,18 +1128,23 @@ class CurrentSessionController extends Notifier<String?> {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!owner.mounted || _touched || state != null) return;
-      final raw = prefs.getString(_selectionKey);
+      if (prefs.getBool(SettingsController.startNewChatKey) == true) return;
+      final raw = prefs.getString(selectionKey);
       final legacy = prefs.getString(_key);
       if (raw == null && legacy == null) return;
 
       await owner.read(activeHostProvider.notifier).ready;
       if (!owner.mounted || _touched || state != null) return;
       final host = owner.read(activeHostProvider);
+      await owner.read(unifiedConversationProvider.notifier).ready;
+      if (!owner.mounted || _touched || state != null) return;
+      final conversation = owner.read(unifiedConversationProvider).active;
+      if (conversation != null) {
+        state = conversation.sessions['dsh']?.id;
+        return;
+      }
       if (raw != null) {
-        final saved = jsonDecode(raw);
-        if (saved is! Map || saved['host'] != _hostKey(host)) return;
-        final id = saved['sessionId'];
-        if (id is String) state = id;
+        state = savedSession(raw, host);
       } else {
         // Old IDs have no host binding. Keep their existing compatibility
         // only when startup actually chose the saved host; a skipped remote
@@ -1061,14 +1156,89 @@ class CurrentSessionController extends Notifier<String?> {
     }
   }
 
+  /// An agent notification wins over a pending cold restore without erasing
+  /// the last native conversation.
+  void cancelPendingRestore() => _touched = true;
+
   void select(String? sessionId) {
     _selectionRevision++;
     _touched = true;
     final host = ref.read(activeHostProvider);
+    final hostChanged = _selectionHost != null && host != _selectionHost;
+    _selectionHost = host;
     ref.read(pendingSessionFolderProvider.notifier).select(null);
+    if (hostChanged) {
+      state = sessionId;
+      final revision = _selectionRevision;
+      final store = ref.read(unifiedConversationProvider.notifier);
+      unawaited(
+        store.ready.then((_) {
+          if (ref.mounted && revision == _selectionRevision && ref.read(activeHostProvider) == host) {
+            state = ref.read(unifiedConversationProvider).active?.sessions['dsh']?.id;
+          }
+        }),
+      );
+      return;
+    }
+    final container = ref.read(unifiedConversationProvider);
+    if (!container.switching && !_bindingCreated && ref.read(activeAgentBackendProvider) != null) {
+      final revision = _selectionRevision;
+      unawaited(_leaveAgentThenSelect(revision, host, sessionId));
+      return;
+    }
     state = sessionId;
+    if (!container.switching && !_bindingCreated) {
+      final store = ref.read(unifiedConversationProvider.notifier);
+      unawaited(
+        store
+            .activate('dsh', sessionId == null ? null : ConversationSession(sessionId), newChat: sessionId == null)
+            .catchError((Object error) {
+              if (ref.mounted) ref.read(unifiedConversationProvider.notifier).report(error);
+            }),
+      );
+    }
     if (sessionId != null) unawaited(ref.read(replyVersionsProvider.notifier).select(host, sessionId));
     unawaited(_persist(host, sessionId));
+  }
+
+  Future<void> _leaveAgentThenSelect(int revision, HostRef host, String? sessionId) async {
+    final previousSession = state;
+    state = sessionId;
+    final switched = await ref.read(agentBackendChoiceProvider.notifier).selectWithResult(null);
+    if (!ref.mounted ||
+        revision != _selectionRevision ||
+        ref.read(activeHostProvider) != host ||
+        ref.read(activeAgentBackendProvider) != null) {
+      return;
+    }
+    if (!switched) {
+      state = previousSession;
+      return;
+    }
+    // The selection was already published above, so finish the DSH binding
+    // without re-entering the agent-leave branch.
+    final container = ref.read(unifiedConversationProvider);
+    if (!container.switching && !_bindingCreated) {
+      final store = ref.read(unifiedConversationProvider.notifier);
+      unawaited(
+        store
+            .activate('dsh', sessionId == null ? null : ConversationSession(sessionId), newChat: sessionId == null)
+            .catchError((Object error) {
+              if (ref.mounted) ref.read(unifiedConversationProvider.notifier).report(error);
+            }),
+      );
+    }
+    if (sessionId != null) unawaited(ref.read(replyVersionsProvider.notifier).select(host, sessionId));
+    unawaited(_persist(host, sessionId));
+  }
+
+  void selectCreated(String sessionId) {
+    _bindingCreated = true;
+    try {
+      select(sessionId);
+    } finally {
+      _bindingCreated = false;
+    }
   }
 
   Future<void> _persist(HostRef host, String? sessionId) async {
@@ -1076,7 +1246,7 @@ class CurrentSessionController extends Notifier<String?> {
       final prefs = await SharedPreferences.getInstance();
       // One value owns both pieces, including an explicit new-chat choice.
       // Its null ID also wins if removing a leftover legacy key fails.
-      await prefs.setString(_selectionKey, jsonEncode({'host': _hostKey(host), 'sessionId': sessionId}));
+      await prefs.setString(selectionKey, jsonEncode({'host': _hostKey(host), 'sessionId': sessionId}));
       await prefs.remove(_key);
     } catch (_) {}
   }

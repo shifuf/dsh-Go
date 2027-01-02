@@ -1,12 +1,53 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../clipboard/binary_text.dart';
 import 'attachments.dart';
+import 'hosts_state.dart';
+import 'sessions_state.dart' show CurrentSessionController;
+
+/// New conversations can still be moved to another host before sending.
+/// An existing conversation may have been copied with its ID intact.
+String chatDraftKey(HostRef host, String? sessionId, {String? sshTarget}) {
+  if (sessionId == null) return 'new';
+  if (host.isLocal || host.isThisComputer) return sessionId;
+  final suffix = sshTarget == null ? '' : '@$sshTarget';
+  return 'dsh:${host.kind.name}.${Uri.encodeComponent(host.id)}$suffix:$sessionId';
+}
+
+/// Keep credentials, addresses and launch commands out of draft keys. Changing
+/// a label or a transport preference does not move a conversation.
+String sshDraftTarget(SshHostConfig host) {
+  final target = [
+    host.host,
+    host.port,
+    host.user,
+    host.dshMode.name,
+    if (host.customDshHost) host.remoteHost,
+    host.dshMode == SshDshMode.attachOnly ? host.remotePort : host.launchCommand.trim(),
+    host.hostKeyType,
+    host.hostKeyFingerprint,
+  ];
+  return sha256.convert(utf8.encode(jsonEncode(target))).toString();
+}
+
+typedef ChatDraftOwner = ({HostRef host, String? sshTarget});
+
+extension ChatDraftOwnerKey on ChatDraftOwner {
+  String keyFor(String? sessionId) => chatDraftKey(host, sessionId, sshTarget: sshTarget);
+}
+
+final chatDraftOwnerProvider = Provider<ChatDraftOwner>((ref) {
+  final host = ref.watch(activeHostProvider);
+  final config = host.kind == HostKind.ssh ? ref.watch(hostsProvider.select((s) => s.sshById(host.id))) : null;
+  return (host: host, sshTarget: config == null ? null : sshDraftTarget(config));
+});
 
 /// What is in the composer of one conversation and not sent yet.
 class ChatDraft {
@@ -20,7 +61,7 @@ class ChatDraft {
 class DraftState {
   const DraftState({this.drafts = const {}, this.loaded = false});
 
-  /// By session id; `new` is the new-chat screen.
+  /// By conversation draft key; `new` is the new-chat screen.
   final Map<String, ChatDraft> drafts;
 
   /// The saved texts are in (they arrive a moment after launch).
@@ -34,6 +75,12 @@ class DraftStore extends Notifier<DraftState> {
   static const limit = 30;
 
   Timer? _write;
+  // The active composer updates one entry per keystroke. Keep the backing map
+  // live so reads used at session boundaries see the newest draft without
+  // rebuilding and publishing the whole 30-entry snapshot each time.
+  final _drafts = <String, ChatDraft>{};
+  late final Map<String, ChatDraft> _draftView = UnmodifiableMapView(_drafts);
+  Future<void> _writing = Future.value();
   final _forgotten = <String>{};
   Future<void>? _restored;
   // Null once preferences were read; until then, keep even cleared edits.
@@ -43,7 +90,7 @@ class DraftStore extends Notifier<DraftState> {
   DraftState build() {
     ref.onDispose(() => _write?.cancel());
     _restored = _restore();
-    return const DraftState();
+    return DraftState(drafts: _draftView);
   }
 
   Future<void> _restore() async {
@@ -54,16 +101,49 @@ class DraftStore extends Notifier<DraftState> {
       readable = true;
       final raw = prefs.getString(preferenceKey);
       if (raw != null) {
-        for (final MapEntry(:key, :value) in (jsonDecode(raw) as Map).entries) {
+        final saved = jsonDecode(raw) as Map;
+        for (final MapEntry(:key, :value) in saved.entries) {
           // A picture pasted as its bytes (#1684) is no one's draft, and put
           // back in the composer it costs the launch: keep what was typed.
-          var text = value['t'] as String;
-          if (looksLikeBytes(text)) text = typedBeforeBytes(text);
-          if (text.isEmpty) continue;
-          restored[key as String] = ChatDraft(
-            text: text,
-            updatedAt: DateTime.fromMillisecondsSinceEpoch(value['at'] as int),
-          );
+          if (value case {'t': String savedText, 'at': int at}) {
+            final text = looksLikeBytes(savedText) ? typedBeforeBytes(savedText) : savedText;
+            if (text.isEmpty) continue;
+            try {
+              restored[key as String] = ChatDraft(text: text, updatedAt: DateTime.fromMillisecondsSinceEpoch(at));
+            } on ArgumentError {
+              // A corrupt timestamp belongs to this entry alone.
+              continue;
+            }
+          }
+        }
+        // Older versions used a bare ID on every host. Migrate a remote
+        // draft only when the saved selection identifies that exact pair.
+        final selection = prefs.getString(CurrentSessionController.selectionKey);
+        if (selection != null) {
+          final host = HostRef.decode(prefs.getString(ActiveHostController.prefsKey));
+          final id = CurrentSessionController.savedSession(selection, host);
+          final key = chatDraftKey(host, id);
+          if (id != null &&
+              key != id &&
+              !restored.containsKey(key) &&
+              restored.containsKey(id) &&
+              saved[id]['scoped'] != true) {
+            restored[key] = restored.remove(id)!;
+          }
+        }
+        // Bind drafts from the host-id-only format to the saved account before
+        // an in-place edit can attach the same id to a different machine.
+        for (final config in HostsController.decodeSaved(prefs.getString(HostsController.prefsKey))) {
+          final host = HostRef.ssh(config.id);
+          final prefix = chatDraftKey(host, '');
+          final keys = restored.keys.where((k) => k.startsWith(prefix)).toList();
+          if (keys.isEmpty) continue;
+          final target = sshDraftTarget(config);
+          for (final key in keys) {
+            final scoped = chatDraftKey(host, key.substring(prefix.length), sshTarget: target);
+            final old = restored.remove(key)!;
+            restored.putIfAbsent(scoped, () => old);
+          }
         }
       }
     } catch (_) {
@@ -77,51 +157,93 @@ class DraftStore extends Notifier<DraftState> {
       _restored = null;
     }
     // Anything typed before the load finished wins.
-    state = DraftState(
-      drafts: _latest({...restored, ...state.drafts}..removeWhere((key, _) => _forgotten.contains(key))),
-      loaded: true,
-    );
+    _replaceDrafts(_latest({...restored, ..._drafts}..removeWhere((key, _) => _forgotten.contains(key))));
+    state = DraftState(drafts: _draftView, loaded: true);
   }
 
   Map<String, ChatDraft> _latest(Map<String, ChatDraft> drafts) {
     final entries = drafts.entries.toList()..sort((a, b) => b.value.updatedAt.compareTo(a.value.updatedAt));
-    return Map.unmodifiable(Map.fromEntries(entries.take(limit)));
+    return Map.fromEntries(entries.take(limit));
+  }
+
+  void _replaceDrafts(Map<String, ChatDraft> drafts) {
+    _drafts
+      ..clear()
+      ..addAll(drafts);
+  }
+
+  /// Two stacked chat pages can show the same conversation. Compare the
+  /// complete draft, including a change of files with the same count.
+  bool matches(String key, String text, List<DraftAttachment> attachments) {
+    final current = state.drafts[key];
+    return (current?.text ?? '') == text && listEquals(current?.attachments ?? const [], attachments);
   }
 
   /// Empty text and no attachments drops the slot.
   void save(String key, String text, List<DraftAttachment> attachments) {
-    if (_forgotten.contains(key)) return;
-    final current = state.drafts[key];
-    if ((current?.text ?? '') == text && listEquals(current?.attachments ?? const [], attachments)) {
-      return;
-    }
+    if (_forgotten.contains(key) || matches(key, text, attachments)) return;
+    final current = _drafts[key];
     _editedBeforeRestore?.add(key);
-    final next = {...state.drafts};
+    final wasComposing = current != null && (current.text.trimLeft().isNotEmpty || current.attachments.isNotEmpty);
     if (text.isEmpty && attachments.isEmpty) {
-      next.remove(key);
+      _drafts.remove(key);
     } else {
-      next[key] = ChatDraft(text: text, attachments: List.unmodifiable(attachments), updatedAt: DateTime.now());
+      final draft = ChatDraft(text: text, attachments: List.unmodifiable(attachments), updatedAt: DateTime.now());
+      // Updating an existing conversation keeps its map slot. Reordering the
+      // whole 30-entry map belongs to restore, not to every character typed.
+      if (!_drafts.containsKey(key) && _drafts.length >= limit) {
+        final oldest = _drafts.entries.reduce(
+          (a, b) => a.value.updatedAt.isBefore(b.value.updatedAt) ? a : b,
+        );
+        _drafts.remove(oldest.key);
+      }
+      _drafts[key] = draft;
     }
-    state = DraftState(drafts: _latest(next), loaded: state.loaded);
-    _write?.cancel();
-    _write = Timer(const Duration(milliseconds: 400), () => unawaited(flush()));
+    final isComposing = text.trimLeft().isNotEmpty || attachments.isNotEmpty;
+    // Ordinary nonempty typing changes only the active editor. Do not notify
+    // every provider subscriber until an observable edge or attachment change.
+    final publish =
+        current == null ||
+        wasComposing != isComposing ||
+        !listEquals(current.attachments, attachments) ||
+        (text.isEmpty && attachments.isEmpty);
+    if (publish) state = DraftState(drafts: _draftView, loaded: state.loaded);
+    _scheduleWrite();
   }
 
-  void clear(String key) => save(key, '', const []);
+  void clear(String key) {
+    // An explicit clear can arrive before the saved text is available.
+    if (!state.drafts.containsKey(key) && _editedBeforeRestore?.add(key) == true) {
+      _scheduleWrite();
+      return;
+    }
+    save(key, '', const []);
+  }
 
   /// A deleted session cannot regain a draft through a late preferences load
   /// or the outgoing chat screen's save-on-selection/dispose callback.
   void forget(String key) {
     _forgotten.add(key);
-    state = DraftState(drafts: Map.unmodifiable({...state.drafts}..remove(key)), loaded: state.loaded);
+    _drafts.remove(key);
+    state = DraftState(drafts: _draftView, loaded: state.loaded);
+    _scheduleWrite();
+  }
+
+  void _scheduleWrite() {
     _write?.cancel();
     _write = Timer(const Duration(milliseconds: 400), () => unawaited(flush()));
   }
 
   /// Writes the texts now (also done 400 ms after the last change).
-  Future<void> flush() async {
+  Future<void> flush() {
     _write?.cancel();
     _write = null;
+    // Each write replaces the entire map. A delayed save must finish before
+    // a newer one can persist text changes and deletions.
+    return _writing = _writing.then((_) => _persist());
+  }
+
+  Future<void> _persist() async {
     // Writing before the saved drafts are in would drop them.
     await _restored;
     if (_restored == null) {
@@ -132,8 +254,8 @@ class DraftStore extends Notifier<DraftState> {
     await _restored;
     if (!ref.mounted || _editedBeforeRestore != null) return;
     final json = jsonEncode({
-      for (final MapEntry(:key, :value) in state.drafts.entries)
-        if (value.text.isNotEmpty) key: {'t': value.text, 'at': value.updatedAt.millisecondsSinceEpoch},
+      for (final MapEntry(:key, :value) in _drafts.entries)
+        if (value.text.isNotEmpty) key: {'t': value.text, 'at': value.updatedAt.millisecondsSinceEpoch, 'scoped': true},
     });
     try {
       final prefs = await SharedPreferences.getInstance();

@@ -26,7 +26,7 @@ class AgentInstalls extends Notifier<Map<String, String>> {
   /// Installs [backend] and looks for it again. Null when it is there
   /// afterwards, else what went wrong in a line ('' when the Host gave none).
   /// A second call while one runs returns null at once.
-  Future<String?> install(AgentBackendInfo backend) async {
+  Future<String?> install(AgentBackendInfo backend, {String? version}) async {
     final connection = ref.read(agentBackendsConnectionProvider);
     if (connection == null || state.containsKey(backend.id)) return null;
     final host = _host;
@@ -38,7 +38,7 @@ class AgentInstalls extends Notifier<Map<String, String>> {
     put('');
     String? failure;
     try {
-      failure = await installAgentBackend(connection.client, backend.id, onLine: put);
+      failure = await installAgentBackend(connection.client, backend.id, onLine: put, version: version);
     } catch (error) {
       failure = switch (error) {
         DshRemoteException(code: 'agent-backends/unsupported') => appL10n.agentSettingsUpdateUnsupported(backend.label),
