@@ -34,7 +34,7 @@ import '../../state/agent_channel_switch.dart';
 import '../../state/agent_settings_state.dart';
 import '../../state/android_features.dart';
 import '../../state/model_channels_state.dart';
-import '../common/app_dialog.dart';
+import '../common/confirm_dialog.dart';
 import '../common/expand_reveal.dart';
 import '../common/list_page_row.dart';
 import '../common/smooth_size.dart';
@@ -399,23 +399,20 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
   /// Codex signs the current account out before the new one is in.
   Future<void> _switchAccount(String label) async {
     final l10n = context.l10n;
-    final ok = await showAppDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text(l10n.agentSignInSwitchTitle),
-        content: Text(l10n.agentSignInSwitchBody(label)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.commonCancel)),
-          FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.agentSignInSwitchConfirm)),
-        ],
-      ),
+    final ok = await showConfirm(
+      context,
+      title: l10n.agentSignInSwitchTitle,
+      body: l10n.agentSignInSwitchBody(label),
+      action: l10n.agentSignInSwitchConfirm,
     );
-    if (ok == true && mounted) await _start(force: true);
+    if (ok && mounted) await _start(force: true);
   }
 
   Future<void> _openKeys() async {
     // A Host with channels for this agent has every route on one page; else its keys.
-    final channels = _hasChannels(ref.read(modelChannelsProvider).value);
+    final shared = await ref.read(modelChannelsProvider.future).catchError((_) => null);
+    if (!mounted) return;
+    final channels = _hasChannels(shared);
     await Navigator.of(context).push(channels ? ModelChannelsPage.route(_id) : AgentApiKeysPage.route(_id));
     if (!mounted || !widget.choose) return;
     if (channels) {
@@ -514,8 +511,7 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
     final snapshot = ref.watch(agentBackendsProvider);
     final backend = snapshot.value?.backends.where((b) => b.id == _id).firstOrNull;
     final keysAsync = agentTakesKeys(_id) ? ref.watch(agentApiKeysProvider(_id)) : null;
-    // Kept alive while the page is up: the routes row and [_openKeys] read it.
-    ref.watch(modelChannelsProvider);
+    final shared = ref.watch(modelChannelsProvider).value;
     final keys = keysAsync?.value;
     final label = backend?.label ?? _id;
     final summary = backend == null || _checking
@@ -537,21 +533,24 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
           FeatureMessage(
             icon: AppIcons.error,
             title: l10n.agentLoginFailed,
-            body: error,
+            body: switch (AgentCliProblem.detect(_id, error)) {
+              null => error,
+              final issue => '${issue.hint(l10n)}\n$error',
+            },
             action: (l10n.commonRetry, () => unawaited(_check())),
           )
         else
-          ..._body(context, backend, keys),
+          ..._body(context, backend, keys, shared),
       ],
     );
   }
 
-  List<Widget> _body(BuildContext context, AgentBackendInfo backend, AgentApiKeys? keys) {
+  List<Widget> _body(BuildContext context, AgentBackendInfo backend, AgentApiKeys? keys, ModelChannels? shared) {
     final l10n = context.l10n;
     final label = backend.label;
     final view = _view;
     final keyActive = keys?.active != null || (keys == null && backend.apiKey != null) || backend.activeChannel != null;
-    final channels = ref.watch(modelChannelsProvider.select((async) => _hasChannels(async.value)));
+    final channels = _hasChannels(shared);
     final auth = _auth(backend, keyActive: keyActive);
     final accountOk = auth == 'ok';
     final command = _command;
@@ -593,7 +592,10 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
           key: const ValueKey('sign-in-channels'),
           icon: AppIcons.apiKey,
           title: l10n.channelSignInRow,
-          subtitle: backend.activeChannel == null ? l10n.channelSignInRowHint : agentSignInSummary(l10n, backend).text,
+          subtitle: backend.activeChannel != null
+              ? agentSignInSummary(l10n, backend).text
+              : shared?.channels.where((channel) => channel.fromDsh && channel.fits.contains(_id)).firstOrNull?.name ??
+                    l10n.channelSignInRowHint,
           subtitleMaxLines: 2,
           trailing: backend.activeChannel != null ? const SelectedMark() : null,
           chevron: true,
@@ -867,6 +869,7 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
               ),
             ],
           ),
+          if (AgentCliProblem.detect(_id, _tail.join('\n')) case final issue?) FeatureNote(issue.hint(l10n)),
           if (_tail.isNotEmpty) _TailBlock(lines: _tail),
           actions([
             TextButton(onPressed: () => setState(() => _flow = _Flow.none), child: Text(l10n.commonClose)),

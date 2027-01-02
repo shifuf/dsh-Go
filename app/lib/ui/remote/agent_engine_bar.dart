@@ -17,7 +17,10 @@ import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_known_state.dart';
 import '../../state/agent_live_state.dart';
+import '../../state/unified_conversation_state.dart';
 import '../chat/agent/agent_mark.dart';
+import '../chat/composer.dart' show Composer;
+import '../chat/model_sheet.dart' show ComposerFootPill;
 import '../common/app_sheet.dart';
 import '../common/pressable.dart';
 import '../common/sheet_title_bar.dart';
@@ -29,6 +32,36 @@ import 'agent_sign_in_page.dart';
 import 'agents_page.dart';
 import 'channels/agent_route_chip.dart';
 import 'channels/channel_bits.dart' show agentHasChannels;
+
+/// The active chat engine at the composer's foot, where it can be changed
+/// without opening the drawer. The same sheet exposes detection errors and retry.
+class AgentEngineComposerPill extends ConsumerWidget {
+  const AgentEngineComposerPill({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final backend = ref.watch(activeAgentBackendProvider);
+    ref.listen(unifiedConversationProvider.select((s) => s.error), (_, error) {
+      if (error != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+    });
+    final agents = ref.watch(knownAgentsProvider);
+    final label = backend == null
+        ? l10n.agentBackendDsh
+        : agents.where((agent) => agent.id == backend).firstOrNull?.label ?? backend;
+    final connection = ref.watch(agentBackendsConnectionProvider);
+    if (connection?.client.canReachAgentBackends != true) return const SizedBox.shrink();
+    return ComposerFootPill(
+      actionKey: const ValueKey('composer-agent'),
+      label: label,
+      semanticsLabel: l10n.agentBackendGroup + l10n.viewListSeparator + label,
+      onTap: () {
+        Composer.prepareFooterAction(context);
+        unawaited(showAgentEngineSheet(context));
+      },
+    );
+  }
+}
 
 /// The engines of the active Host over the session list, from what the phone
 /// last saw there (asking the Host would start its agents to look at them).
@@ -44,7 +77,7 @@ class AgentEngineBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final choice = ref.watch(agentBackendChoiceProvider);
+    final choice = ref.watch(agentEngineChoiceProvider);
     final agents = ref.watch(knownAgentsProvider);
     final hasNativeDsh = ref.watch(activeHostHasNativeDshProvider);
     final options = resolveAgentEngineOptions(

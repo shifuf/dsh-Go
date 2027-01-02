@@ -20,6 +20,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/agent_backend_state.dart';
+import '../../../state/agent_settings_state.dart' show agentApiKeysProvider;
 import '../../../state/model_channels_state.dart';
 import '../../common/fade_in.dart';
 import '../../common/list_page_row.dart';
@@ -72,6 +73,8 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
         channel: channel,
         current: _current,
       );
+      if (!mounted) return;
+      if (switched) ref.invalidate(agentApiKeysProvider(_backend));
       await ref.read(modelChannelsProvider.future).catchError((_) => null);
     } finally {
       if (mounted) setState(() => _busy = null);
@@ -104,6 +107,7 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
   }
 
   Future<void> _more(ModelChannel channel) async {
+    if (channel.fromDsh) return openChannelForm(context, ref, widget.all, channel: channel);
     final action = await showChannelActions(context, channel);
     if (!mounted) return;
     switch (action) {
