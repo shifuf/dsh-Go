@@ -11,6 +11,25 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final channel = PhoneChannel();
 
+  test('background takeover carries the selected task and reports native confirmation', () async {
+    final native = FakePhoneNative()..install();
+    native.results['takeOverBackgroundTask'] = {
+      'state': 'moved',
+      'foregroundConfirmed': true,
+      'packageName': 'example.app',
+    };
+
+    final reply = await channel.takeOverBackgroundTask(41);
+
+    expect(reply, {
+      'state': 'moved',
+      'foregroundConfirmed': true,
+      'packageName': 'example.app',
+    });
+    expect(native.calls.last.method, 'takeOverBackgroundTask');
+    expect(native.calls.last.arguments, {'taskId': 41});
+  });
+
   test('status revision distinguishes absent metadata from malformed native snapshots', () {
     expect(PhoneStatus.fromMap({}).statusRevisionPresent, isFalse);
     for (final value in <Object?>[null, true, '1', 1.0, 0, -1]) {
@@ -131,7 +150,7 @@ void main() {
     expect(pair.ok, isFalse);
     expect(pair.reason, phoneNotReadyReason);
     expect(await channel.getPolicies(), isNull);
-    expect(await channel.actionLog(), isEmpty);
+    expect(await channel.actionLog(), isNull);
   });
 
   test('PlatformException becomes a reason, not a crash', () async {
@@ -153,6 +172,32 @@ void main() {
     expect(r.ok, isFalse);
     expect(r.reason, '无障碍服务没有连接');
     expect((await channel.adbConnect()).reason, '无障碍服务没有连接');
+  });
+
+  test('shell permissions default off and survive unrelated status updates', () async {
+    expect(PhoneStatus.fromMap({}).shell.isOriginal, isTrue);
+    final native = FakePhoneNative(status: {
+      ...phoneStatus(),
+      'shell': {
+        'mode': 'safe',
+        'allowed': ['id'],
+        'sdcardAllowed': true,
+        'commands': [
+          {'name': 'id', 'group': 'read', 'desc': 'identity'},
+        ],
+      },
+    })..install();
+    final shell = (await channel.status()).copyWith(enabled: true).shell;
+    expect(shell.mode, 'safe');
+    expect(shell.commands.single.group, 'read');
+    expect(shell.isAllowed('id'), isTrue);
+    expect(shell.sdcardAllowed, isTrue);
+    expect(await channel.setShellMode('safe'), isTrue);
+    expect(await channel.setAllowedCommands(['id']), isTrue);
+    expect(await channel.setSdcardAllowed(false), isTrue);
+    expect(native.callsOf('setShellMode').single.arguments, {'mode': 'safe'});
+    expect(native.callsOf('setAllowedCommands').single.arguments, {'commands': ['id']});
+    expect(native.callsOf('setSdcardAllowed').single.arguments, {'on': false});
   });
 
   test('method arguments follow the contract', () async {
@@ -300,7 +345,7 @@ void main() {
         {'time': 1761000000000, 'tool': 'tap', 'decision': 'paused'},
       ],
     ).install();
-    final log = await channel.actionLog();
+    final log = (await channel.actionLog())!;
     expect(log, hasLength(7));
     expect(log[0].time, DateTime.fromMillisecondsSinceEpoch(1761000000 * 1000));
     expect(log[0].decision, PhoneDecision.denied);
