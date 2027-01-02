@@ -112,6 +112,10 @@ async function piMessages({ messages, tools = [] }, model, scope, readImage) {
   return transcript
 }
 
+// Some account catalogs list levels the ChatGPT Responses route rejects.
+// Apply the same exception to the picker and to previously saved selections.
+const unavailableEfforts = new Set(['ultra', 'persistent'])
+
 async function responsesBody(model, options, scope, readImage) {
   const messages = await piMessages(options, model, scope, readImage)
   const input = convertResponsesMessages(model, { messages }, new Set([PROVIDER]), {
@@ -135,7 +139,8 @@ async function responsesBody(model, options, scope, readImage) {
   return {
     model: model.id, input, store: false, stream: true,
     ...(cacheKey ? { prompt_cache_key: cacheKey } : {}),
-    ...(options.reasoningEffort === undefined ? {} : { reasoning: { effort: options.reasoningEffort } }),
+    ...(options.reasoningEffort === undefined || unavailableEfforts.has(options.reasoningEffort)
+      ? {} : { reasoning: { effort: options.reasoningEffort } }),
   }
 }
 
@@ -177,7 +182,7 @@ function reasoningProfile(row) {
   const efforts = new Map()
   for (const level of row.supported_reasoning_levels) {
     const id = identifier(level?.effort)
-    if (!id || efforts.has(id)) continue
+    if (!id || unavailableEfforts.has(id) || efforts.has(id)) continue
     const description = typeof level.description === 'string' && level.description.trim()
     efforts.set(id, { id, name: id, ...(description ? { description } : {}) })
   }
@@ -421,6 +426,8 @@ export function registerSiwcProvider({ llm, oauth, getAttachments = () => undefi
         headers: {
           ...attributionHeaders(),
           ...(params?.prompt_cache_key ? { 'session-id': params.prompt_cache_key } : {}),
+          'user-agent': 'codex_cli_rs/0.177.4',
+          originator: 'codex_cli_rs',
           Authorization: 'Bearer ' + token,
           Accept: body ? 'text/event-stream' : 'application/json',
           ...(body ? { 'Content-Type': 'application/json' } : {}),

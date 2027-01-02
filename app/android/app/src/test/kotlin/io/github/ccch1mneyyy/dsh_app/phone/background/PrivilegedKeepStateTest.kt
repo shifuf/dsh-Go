@@ -49,6 +49,16 @@ class PrivilegedKeepStateTest {
     }
 
     private fun enabled(mode: String = "root") = PrivilegedKeepState(mode, true, true)
+
+    @Test fun routingChoiceIsIndependentOfKeepConsent() {
+        val selected = PrivilegedKeepState("off", true, true, "root")
+        assertEquals("root", selected.mode)
+        assertFalse(selected.enabled)
+        assertEquals("root", PrivilegedKeepState("root", true, true, "adb").mode)
+        assertEquals("off", PrivilegedKeepState("off", true, true, "off").mode)
+        assertEquals("off", PrivilegedKeepState("off", true, false, "shizuku").mode)
+    }
+
     @Test fun onlyAnExplicitValidSavedModeRestoresSelection() {
         assertEquals("off", PrivilegedKeepState("off", true, true).mode)
         assertEquals("off", PrivilegedKeepState("unknown", true, true).mode)

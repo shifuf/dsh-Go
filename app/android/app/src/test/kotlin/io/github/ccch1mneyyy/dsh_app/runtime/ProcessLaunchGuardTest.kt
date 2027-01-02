@@ -114,6 +114,10 @@ class ProcessLaunchGuardTest {
     private val updateJavaOwner = "app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/update/privileged/SelfUpdateInstallerService.kt"
     private val allowedNative = setOf(
         "app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/DshProcess.kt",
+        // Android workspace cloning invokes the fixed guest-side Git script through Java.
+        "app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/GitHubClone.kt",
+        // RootShell uses bounded su commands and the timeout kill helper.
+        "app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/RootShell.kt",
         // The explicit root channel's `su -c <fixed command>` (argv from RootCommands): also a
         // Java ProcessBuilder child, which closes inherited fds like DshProcess's launches.
         "app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/background/RootProcess.kt",
@@ -258,6 +262,15 @@ class ProcessLaunchGuardTest {
             ".", "redirectErrorStream", "(", "true", ")", ".", "start", "(", ")")
         val actual = Code(source.substring(calls.single().offset), "kt").read().take(expected.size).map { it.text }
         assertEquals(expected, actual)
+    }
+
+    @Test fun githubCloneUsesItsFixedGuestLauncher() {
+        val path = "app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/GitHubClone.kt"
+        val source = File(repository(), path).readText()
+        assertEquals(listOf("ProcessBuilder"), nativeCalls(source, "kt").map { it.text })
+        assertTrue(source.contains("""ProcessBuilder(prefix + listOf("/bin/sh", "-c", script, "github-clone", repo))"""))
+        assertTrue(source.contains("clone --quiet --"))
+        assertTrue(source.contains("https://github.com/"))
     }
 
     @Test fun shellOwnerOnlyLaunchesItsReviewedHelperAndAndroidSh() {

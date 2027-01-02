@@ -7,6 +7,20 @@ class OwnedTaskHandoffTest {
     private val source = OwnedTaskHandoff.Root(7, 1, "owned.app", Any())
     private val complete = BackgroundTaskHandoff(HandoffMoveState.MOVED, source.packageName)
 
+    @Test fun noFocusedRootRequiresASingleVisibleTaskConfirmedOnTheSameDisplay() {
+        val other = source.copy(id = 8)
+        fun select(roots: List<OwnedTaskHandoff.Root>, visible: Boolean = true, current: OwnedTaskHandoff.Root? = source) =
+            OwnedTaskHandoff.source(roots, focused = { false }, visible = { visible }) { it == current }
+        assertEquals(source, select(listOf(source)))
+        assertNull(select(listOf(source), visible = false))
+        assertNull(select(listOf(source, other)))
+        assertNull(select(listOf(source), current = null))
+        assertNull(select(listOf(source), current = source.copy(token = Any())))
+        assertEquals(source, OwnedTaskHandoff.source(listOf(source, other), { it === source }, { true }) {
+            error("the focused task does not need a fallback")
+        })
+    }
+
     @Test fun onlyAHomogeneousSingleLeafRootCanBeTransferredAsAWhole() {
         assertTrue(OwnedTaskHandoff.isSingleLeaf(7, 1, intArrayOf(7), intArrayOf(1)))
         assertFalse(OwnedTaskHandoff.isSingleLeaf(7, 1, intArrayOf(7, 9), intArrayOf(1, 1)))
@@ -46,6 +60,64 @@ class OwnedTaskHandoffTest {
         assertEquals(complete, request())
         assertEquals(HandoffMoveState.UNCONFIRMED, handoff.unavailable().state)
         assertEquals(1, moves)
+    }
+
+    @Test fun mainDisplayConfirmationCanWaitForFocusWithoutRepeatingTheMove() {
+        val handoff = OwnedTaskHandoff()
+        var moves = 0
+        var reads = 0
+        var retries = 0
+        var confirmed = false
+        val result = handoff.transfer(
+            current = { source },
+            move = { moves++; true },
+            onMain = {
+                assertEquals(source, it)
+                reads++
+                if (confirmed) complete else null
+            },
+        ) {
+            if (++retries == 2) confirmed = true
+            Thread.yield()
+            true
+        }
+        assertEquals(complete, result)
+        assertEquals(1, moves)
+        assertEquals(3, reads)
+    }
+
+    @Test fun mainDisplayConfirmationDoesNotWaitAfterTaskLeavesOrIdentityChanges() {
+        val handoff = OwnedTaskHandoff()
+        var calls = 0
+        val gone = handoff.confirm(source, {
+            calls++
+            BackgroundTaskHandoff(HandoffMoveState.NOT_MOVED)
+        }) { fail("a missing main task should stop confirmation"); true }
+        assertEquals(HandoffMoveState.NOT_MOVED, gone?.state)
+        assertEquals(1, calls)
+    }
+
+    @Test fun mainDisplayConfirmationStopsWhenTheSharedDeadlineExpires() {
+        val handoff = OwnedTaskHandoff()
+        var moves = 0
+        var reads = 0
+        var retries = 0
+        val result = handoff.transfer(
+            current = { source },
+            move = { moves++; true },
+            onMain = { reads++; null },
+        ) { ++retries < 3 }
+        assertEquals(HandoffMoveState.UNCONFIRMED, result.state)
+        assertNull(result.packageName)
+        assertEquals(1, moves)
+        assertEquals(3, reads)
+    }
+
+    @Test fun onlyUnconfirmedAndMovedWithoutPackageWaitForConfirmation() {
+        assertTrue(OwnedTaskHandoff.shouldRetryConfirmation(HandoffMoveState.UNCONFIRMED, null))
+        assertTrue(OwnedTaskHandoff.shouldRetryConfirmation(HandoffMoveState.MOVED, null))
+        assertFalse(OwnedTaskHandoff.shouldRetryConfirmation(HandoffMoveState.MOVED, "owned.app"))
+        assertFalse(OwnedTaskHandoff.shouldRetryConfirmation(HandoffMoveState.NOT_MOVED, null))
     }
 
     @Test fun aReleasedOrUnadmittedOwnerCannotCreateAScopeAndHandoffFencesBusiness() {
