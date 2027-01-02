@@ -310,6 +310,7 @@ export class PhoneMcpProxy {
         args: [this.#resolveHostPath(SHIM_SCRIPT), this.#resolveHostPath(file)],
         trusted: true,
       }],
+      get phoneSessionId() { return toPhoneSessionId(caller.key ?? caller.fallbackKey); },
       bind: key => { caller.key = key; },
       onTurnStart: (_key, turn) => {
         if (caller.ended) return;
