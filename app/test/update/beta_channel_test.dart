@@ -19,12 +19,12 @@ import 'support.dart';
 const _token = 'dshc_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG';
 const _auth = 'Bearer $_token';
 const _feed = 'https://go.chimneys.ai/beta/update.json';
-const _api = 'https://api.github.com/repos/ccch1mneyyy/dsh-go/releases/latest';
+const _api = 'https://api.github.com/repos/shifuf/dsh-Go/releases/latest';
 const _apk = 'dsh-go-1.2.0-arm64.apk';
 const _betaApk = 'https://go.chimneys.ai/beta/1.2.0/$_apk';
-const _githubApk = 'https://github.com/ccch1mneyyy/dsh-go/releases/download/v1.2.0/$_apk';
+const _githubApk = 'https://github.com/shifuf/dsh-Go/releases/download/v1.2.0/$_apk';
 const _dlFeed = 'https://dl.chimneys.ai/update.json';
-const _githubFeed = 'https://github.com/ccch1mneyyy/dsh-go/releases/latest/download/update.json';
+const _githubFeed = 'https://github.com/shifuf/dsh-Go/releases/latest/download/update.json';
 
 final _bytes = utf8.encode('PK pretend this is the 1.2.0 beta for arm64');
 
@@ -61,7 +61,11 @@ void _expectTokenOnlyOnChannel(FakeHttp http) {
 }
 
 void main() {
-  final sources = buildUpdateSources(channelToken: _token);
+  final sources = buildUpdateSources(
+    mirror: 'https://dl.chimneys.ai',
+    channelToken: _token,
+    channelOrigin: 'https://go.chimneys.ai',
+  );
 
   group('channel', () {
     test('the same manifest uses each official channel host and its token', () {
