@@ -13,7 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'support.dart';
 
 const _name = 'dsh-go-1.2.0-arm64.apk';
-const _url = 'https://github.com/ccch1mneyyy/dsh-go/releases/download/v1.2.0/$_name';
+const _url = 'https://github.com/shifuf/dsh-Go/releases/download/v1.2.0/$_name';
 final _bytes = utf8.encode('fixed host-only update test bytes');
 
 void main() {
@@ -115,6 +115,39 @@ void main() {
     expect(container.read(appUpdateProvider).task, UpdateTaskPhase.ready);
     expect(container.read(appUpdateProvider).problem, UpdateProblem.installCancelled);
     expect(File('${directory.path}/$_name').existsSync(), isTrue);
+  });
+
+  test('direct system handoff inspects the original APK without an install session', () async {
+    expect(await controller.installWithSystem(), isTrue);
+    expect(installer.calls, containsAllInOrder(['inspect', 'openWithSystemInstaller']));
+    expect(installer.calls, isNot(contains('install')));
+    expect(container.read(appUpdateProvider).task, UpdateTaskPhase.ready);
+  });
+
+  test('direct system handoff rejects an APK replaced after download', () async {
+    await File('${directory.path}/$_name').writeAsString('replaced bytes');
+    expect(await controller.installWithSystem(), isFalse);
+    expect(installer.calls, isNot(contains('openWithSystemInstaller')));
+    expect(container.read(appUpdateProvider).problem, UpdateProblem.checksum);
+  });
+
+  test('the system installer remains selected after granting permission', () async {
+    installer.canInstall = false;
+    expect(await controller.installWithSystem(), isFalse);
+    expect(container.read(appUpdateProvider).task, UpdateTaskPhase.needsPermission);
+    expect(installer.calls, isNot(contains('openWithSystemInstaller')));
+    installer.canInstall = true;
+    await controller.onAppResumed(confirmGrace: Duration.zero);
+    expect(installer.calls, containsAllInOrder(['inspect', 'openWithSystemInstaller']));
+    expect(installer.calls, isNot(contains('install')));
+    expect(container.read(appUpdateProvider).task, UpdateTaskPhase.ready);
+  });
+
+  test('direct system handoff reports a signing mismatch without starting the installer', () async {
+    installer.inspection = const ApkInspection(valid: true, signatureMatches: false);
+    expect(await controller.installWithSystem(), isFalse);
+    expect(installer.calls, isNot(contains('openWithSystemInstaller')));
+    expect(container.read(appUpdateProvider).problem, UpdateProblem.signature);
   });
 
   test('an explicit native abort keeps cancellation and system fallback', () async {

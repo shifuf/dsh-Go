@@ -17,7 +17,7 @@ void main() {
       expect(release.notes, startsWith('## 新功能\n\n- 应用内更新'));
       expect(release.notes, isNot(contains('\r')));
       expect(release.publishedAt, DateTime.utc(2026, 11, 1, 8));
-      expect(release.pageUrl.toString(), 'https://github.com/ccch1mneyyy/dsh-go/releases/tag/v1.2.0');
+      expect(release.pageUrl.toString(), 'https://github.com/shifuf/dsh-Go/releases/tag/v1.2.0');
       expect(release.checksumsUrl.toString(), endsWith('/v1.2.0/SHA256SUMS'));
     });
 
@@ -28,7 +28,7 @@ void main() {
       expect(arm.sha256, '3a8498bcf7d895bac5c9f2f02829c9ec7064cd8bc7ef9f1792f28277d44839f2');
       expect(
         arm.url.toString(),
-        'https://github.com/ccch1mneyyy/dsh-go/releases/download/v1.2.0/dsh-go-1.2.0-arm64.apk',
+        'https://github.com/shifuf/dsh-Go/releases/download/v1.2.0/dsh-go-1.2.0-arm64.apk',
       );
       final x64 = release.apkFor(ApkFlavor.x64)!;
       expect(x64.name, 'dsh-go-1.2.0-x64.apk');
@@ -66,7 +66,7 @@ void main() {
       final arm = release.apkFor(ApkFlavor.arm64)!;
       expect(
         arm.url.toString(),
-        'https://github.com/ccch1mneyyy/dsh-go/releases/download/v1.2.0/dsh-go-1.2.0-arm64.apk',
+        'https://github.com/shifuf/dsh-Go/releases/download/v1.2.0/dsh-go-1.2.0-arm64.apk',
       );
       expect(arm.sha256, hasLength(64));
       expect(arm.size, 14);
@@ -87,6 +87,22 @@ void main() {
       expect(release.apkFor(ApkFlavor.x64)!.name, 'dsh-go-1.3.0-x64.apk');
       expect(release.apkFor(ApkFlavor.x64)!.url.host, 'cdn.example.com');
       expect(release.apks, hasLength(2));
+    });
+
+    test('runtime follows the selected APK through checksum lookup and offer caching', () {
+      final release = parseUpdateManifest({
+        'version': '1.3.0',
+        'runtime': 'r15-arm64',
+        'assets': {
+          'arm64': {'name': 'a.apk'},
+          'x64': {'name': 'x.apk', 'runtime': 'r15-x64'},
+        },
+      }).withApkSha256(ApkFlavor.arm64, 'a' * 64);
+      final cached = parseUpdateManifest(jsonDecode(jsonEncode(release.toManifestJson())));
+      expect(cached.apkFor(ApkFlavor.arm64)!.runtimeVersion, 'r15-arm64');
+      expect(cached.apkFor(ApkFlavor.x64)!.runtimeVersion, 'r15-x64');
+      final legacy = parseUpdateManifest(jsonDecode(fixture('update.json')));
+      expect(legacy.apkFor(ApkFlavor.arm64)!.runtimeVersion, isNull);
     });
 
     test('round-trips through toManifestJson (the cached offer)', () {

@@ -8,6 +8,8 @@ void main() {
     test('release, tag prefix, missing patch, build, pre-release', () {
       expect(v('1.2.3').toString(), '1.2.3');
       expect(v('v1.2.3').name, '1.2.3');
+      expect(v('v2.3.3.1').name, '2.3.3.1');
+      expect(v('2.3.3.1+10203040').withBuild(9).toString(), '2.3.3.1+9');
       expect(v('1.2').name, '1.2.0');
       expect(v('1.2.0+7').build, 7);
       expect(v('1.2.0+7').name, '1.2.0');
@@ -18,7 +20,7 @@ void main() {
     });
 
     test('rejects what is not a version', () {
-      for (final bad in ['', '1', 'latest', 'v', '1.2.x', '1.2.0-', '1.2.0-beta..1', 'release-1.2.0']) {
+      for (final bad in ['', '1', 'latest', 'v', '1.2.x', '1.2.3.4.5', '1.2.0-', '1.2.0-beta..1', 'release-1.2.0']) {
         expect(AppVersion.tryParse(bad), isNull, reason: bad);
       }
       expect(AppVersion.tryParse(null), isNull);
@@ -30,6 +32,10 @@ void main() {
       expect(v('1.10.0').isNewerThan(v('1.9.9')), isTrue);
       expect(v('2.0.0').isNewerThan(v('1.99.99')), isTrue);
       expect(v('1.0.10').isNewerThan(v('1.0.9')), isTrue);
+      expect(v('2.3.3.1').isNewerThan(v('2.3.3')), isTrue);
+      expect(v('2.3.3.1').isNewerThan(v('2.3.3.2')), isFalse);
+      expect(v('2.3.3.0').compareTo(v('2.3.3')), 0);
+      expect(v('2.3.4').isNewerThan(v('2.3.3.99')), isTrue);
       expect(v('1.0.0').isNewerThan(v('1.0.0')), isFalse);
     });
 

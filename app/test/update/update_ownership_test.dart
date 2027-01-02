@@ -23,11 +23,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'support.dart';
 
 const _sources = UpdateSources(mirrors: [UpdateMirror.github]);
-const _manifest = 'https://github.com/ccch1mneyyy/dsh-go/releases/latest/download/update.json';
+const _manifest = 'https://github.com/shifuf/dsh-Go/releases/latest/download/update.json';
 
 String _apkName(String version) => 'dsh-go-$version-arm64.apk';
 String _apkUrl(String version) =>
-    'https://github.com/ccch1mneyyy/dsh-go/releases/download/v$version/${_apkName(version)}';
+    'https://github.com/shifuf/dsh-Go/releases/download/v$version/${_apkName(version)}';
 
 /// Different bytes per version, so the hashes differ too.
 List<int> _apk(String version) => utf8.encode('PK pretend this is DSH $version for arm64');
@@ -351,6 +351,22 @@ void main() {
       expect(installer.calls.where((m) => m == 'canRequestInstalls'), hasLength(1));
       expect(installer.calls.where((m) => m == 'install'), hasLength(1));
       expect(c.read(appUpdateProvider).task, UpdateTaskPhase.idle);
+    });
+
+    test('a late signer mismatch cannot replace the result of a new attempt', () async {
+      final c = container();
+      final controller = await downloaded(c);
+      final inspection = installer.pendingInspect = Completer<ApkInspection>();
+      final first = controller.install();
+      await installer.called('inspect');
+      await controller.onAppResumed(confirmGrace: Duration.zero);
+      installer.pendingInspect = null;
+      await controller.install();
+      inspection.complete(const ApkInspection(valid: true, signatureMatches: false));
+      await first;
+      expect(c.read(appUpdateProvider).task, UpdateTaskPhase.idle);
+      expect(c.read(appUpdateProvider).problem, isNull);
+      expect(installer.installed, [path('1.2.0')]);
     });
 
     test('a late "invalid" from the abandoned attempt neither fails the state nor deletes the APK', () async {
