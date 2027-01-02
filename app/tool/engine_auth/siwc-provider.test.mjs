@@ -160,7 +160,7 @@ test('visible models use catalog order and display names without invented capabi
     assert.equal(url, base + '/models')
     assert.equal(init.method, 'GET')
     assert.equal(init.headers.Authorization, 'Bearer ' + fakeToken)
-    assert.match(init.headers['user-agent'], /^deepseek-harness\//)
+    assert.equal(init.headers['user-agent'], 'codex_cli_rs/0.177.4')
     return Response.json({ models: [
       { ...visionRow, slug: 'hidden', visibility: 'hidden' },
       { slug: model, display_name: 'Mock Text', visibility: 'list', context_window: 500_000, input_modalities: 'image' },
@@ -217,7 +217,25 @@ test('model resolution and inference use only the reasoning levels advertised by
   assert.deepEqual((await adapter.resolveModel(provider, 'another')).reasoning, { efforts: [{ id: 'low', name: 'low' }] })
   await collect(adapter.stream({ ...options, reasoningEffort: 'medium' }))
   assert.deepEqual(requests.map(({ url }) => url), [base + '/models', base + '/responses'])
+  assert.equal(requests[0].headers['user-agent'], 'codex_cli_rs/0.177.4')
+  assert.equal(requests[0].headers.originator, 'codex_cli_rs')
+  assert.equal(requests[1].headers['user-agent'], 'codex_cli_rs/0.177.4')
+  assert.equal(requests[1].headers.originator, 'codex_cli_rs')
   assert.deepEqual(JSON.parse(requests[1].body).reasoning, { effort: 'medium' })
+})
+
+test('#4419 unsupported ChatGPT catalog efforts stay off the picker and out of saved requests', async () => {
+  const rows = [{ slug: model, visibility: 'list', default_reasoning_level: 'ultra',
+    supported_reasoning_levels: ['high', 'ultra', 'persistent', 'xhigh'].map(effort => ({ effort })) }]
+  const { adapter, requests } = harness(url => url.endsWith('/models')
+    ? Response.json({ models: rows })
+    : sse(started, delta, ended, complete))
+  const info = await adapter.resolveModel(provider, model)
+  assert.deepEqual(info.reasoning, { efforts: [{ id: 'high', name: 'high' }, { id: 'xhigh', name: 'xhigh' }] })
+  for (const reasoningEffort of ['ultra', 'persistent']) {
+    await collect(adapter.stream({ ...options, reasoningEffort }))
+    assert.equal('reasoning' in JSON.parse(requests.at(-1).body), false)
+  }
 })
 
 test('a broken model list does not stop an unconfigured saved chat', async (t) => {
@@ -384,7 +402,7 @@ test('stateless text history and DSH stream blocks, usage and stop', async () =>
   assert.equal(method, 'POST')
   assert.equal(redirect, 'error')
   assert.equal(headers.Authorization, 'Bearer ' + fakeToken)
-  assert.match(headers['user-agent'], /^deepseek-harness\//)
+  assert.equal(headers['user-agent'], 'codex_cli_rs/0.177.4')
   const payload = JSON.parse(body)
   assert.deepEqual(Object.keys(payload).sort(), ['input', 'model', 'store', 'stream'])
   assert.equal(payload.model, model)
