@@ -31,7 +31,9 @@ import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
+import io.github.ccch1mneyyy.dsh_app.phone.SystemAppLaunches
 import io.github.ccch1mneyyy.dsh_app.phone.skydive.SkydiveAppAliases
+import io.github.ccch1mneyyy.dsh_app.phone.skydive.mainScreenGeometry
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
@@ -90,6 +92,10 @@ internal class SkydiveStreamSession(private val context: Context) {
         Class.forName("android.app.IActivityTaskManager")
             .getMethod("getAllRootTaskInfosOnDisplay", Int::class.javaPrimitiveType)
     }
+    private val focusedRootTaskMethod by lazy {
+        Class.forName("android.app.IActivityTaskManager")
+            .getMethod("getFocusedRootTaskInfo")
+    }
     private val rootTaskInfoType by lazy {
         Class.forName("android.app.ActivityTaskManager\$RootTaskInfo")
     }
@@ -140,6 +146,10 @@ internal class SkydiveStreamSession(private val context: Context) {
     @Volatile private var inputSurface: Surface? = null
     @Volatile private var encoderThread: HandlerThread? = null
 
+    // Keep the moved task identity across a confirmation timeout. A later request must not
+    // move a different task that appeared on the virtual display.
+    private var handoff = OwnedTaskHandoff()
+
     @Volatile private var localServer: LocalServerSocket? = null
     @Volatile private var tcpServer: ServerSocket? = null
     @Volatile private var clientSocket: Closeable? = null
@@ -150,7 +160,7 @@ internal class SkydiveStreamSession(private val context: Context) {
     @Volatile private var cachedConfig: StreamPacket? = null
     @Volatile private var cachedIdr: StreamPacket? = null
 
-    private var activeTouchDownTime: Long = 0L
+    private val drag = SkydiveDragInput(::sendSingleMotion)
 
     fun handle(op: String, request: Bundle): Bundle {
         return try {
@@ -190,7 +200,6 @@ internal class SkydiveStreamSession(private val context: Context) {
             val (physW, physH) = defaultDisplaySize()
             streamWidth = physW
             streamHeight = physH
-            activeTouchDownTime = 0L
             return@synchronized Bundle().apply {
                 putBoolean(Proto.OK, true)
                 putString(Proto.SKYDIVE_MODE, MODE_MAIN_PRIVILEGED)
@@ -288,6 +297,14 @@ internal class SkydiveStreamSession(private val context: Context) {
             if (!vd.display.isValid || displayId <= Display.DEFAULT_DISPLAY) {
                 throw SessionFault("displayUnsupported", "invalid virtual display")
             }
+            val isolated = runCatching {
+                hasSkydiveFocusIsolation(vd.display.flags) { name ->
+                    Display::class.java.getDeclaredField("FLAG_$name").getInt(null)
+                }
+            }.getOrDefault(false)
+            if (!isolated) {
+                throw SessionFault("displayUnsupported", "virtual display focus isolation unavailable")
+            }
             runCatching { setImePolicyHide(displayId) }
 
             // Dual-stack listener: abstract LocalServerSocket + 127.0.0.1 TCP fallback for SELinux EACCES.
@@ -315,7 +332,6 @@ internal class SkydiveStreamSession(private val context: Context) {
             targetDisplayId = displayId
             streamWidth = width
             streamHeight = height
-            activeTouchDownTime = 0L
 
             startAcceptThreads(gen, token, expectedUid)
             startTxWriterThread(gen)
@@ -360,12 +376,13 @@ internal class SkydiveStreamSession(private val context: Context) {
 
     private fun stopLocked() {
         sessionGen.incrementAndGet()
+        handoff = OwnedTaskHandoff()
         active = false
+        synchronized(inputLock) { runCatching { drag.cancel() } }
         activeMode = null
         targetDisplayId = -1
         streamWidth = 0
         streamHeight = 0
-        activeTouchDownTime = 0L
         clientAccepted.set(true)
 
         closeListenersLocked()
@@ -459,44 +476,128 @@ internal class SkydiveStreamSession(private val context: Context) {
         }
     }
 
-    private fun handleHandoff(): Bundle = synchronized(stateLock) {
+    // Handoff moves the same task that launch/inject may still be operating on.
+    // Take the input gate first so a takeover cannot interleave with a PendingIntent launch.
+    private fun handleHandoff(): Bundle = synchronized(inputLock) {
+        synchronized(stateLock) { handleHandoffLocked() }
+    }
+
+    private fun handleHandoffLocked(): Bundle {
         val vd = virtualDisplay
         if (!active || activeMode != MODE_BACKGROUND_VIRTUAL || vd == null) {
             throw SessionFault("notActive", "no active virtual display to hand off")
         }
         val dispId = vd.display.displayId
         if (runCatching { isKeyguardLocked() }.getOrDefault(false)) throw SessionFault("locked")
-        val rows = runCatching { rootTasksMethod.invoke(taskManager, dispId) as? List<*> }.getOrNull().orEmpty()
-        val chosen = rows.firstOrNull {
-            runCatching {
-                rootTaskInfoType.getField("isFocused").getBoolean(it) &&
-                    rootTaskInfoType.getField("isVisible").getBoolean(it)
-            }.getOrDefault(false)
-        } ?: rows.firstOrNull {
-            runCatching { rootTaskInfoType.getField("isVisible").getBoolean(it) }.getOrDefault(false)
-        } ?: rows.firstOrNull()
-
-        if (chosen == null) {
-            return@synchronized Bundle().apply {
+        val deadline = SystemClock.uptimeMillis() + 1_500L
+        var moveFailure: SessionFault? = null
+        val result = handoff.transfer(
+            current = {
+                val rows = runCatching { rootTasksMethod.invoke(taskManager, dispId) as? List<*> }
+                    .getOrNull().orEmpty()
+                rows.firstOrNull {
+                    runCatching {
+                        rootTaskInfoType.getField("isFocused").getBoolean(it) &&
+                            rootTaskInfoType.getField("isVisible").getBoolean(it)
+                    }.getOrDefault(false)
+                }?.let { skydiveHandoffTask(it, dispId) }?.let(::skydiveHandoffRoot)
+            },
+            move = { task ->
+                try {
+                    Class.forName("android.app.IActivityTaskManager")
+                        .getMethod("moveRootTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                        .invoke(taskManager, task.id, Display.DEFAULT_DISPLAY)
+                    true
+                } catch (e: InvocationTargetException) {
+                    moveFailure = SessionFault("handoffFailed", e.targetException?.message)
+                    false
+                } catch (e: Throwable) {
+                    moveFailure = SessionFault("handoffFailed", e.message)
+                    false
+                }
+            },
+            onMain = { task ->
+                val main = runCatching {
+                    val mainRows = rootTasksMethod.invoke(taskManager, Display.DEFAULT_DISPLAY) as? List<*>
+                        ?: emptyList<Any>()
+                    mainRows.filterNotNull().firstNotNullOfOrNull { row ->
+                        skydiveHandoffTask(row, Display.DEFAULT_DISPLAY)?.let { candidate ->
+                            val focused = focusedRootTaskMethod.invoke(taskManager)
+                            val focus = focused?.let {
+                                SkydiveMainFocus(
+                                    rootTaskInfoType.getField("displayId").getInt(it),
+                                    rootTaskInfoType.getField("taskId").getInt(it),
+                                )
+                            }
+                            val source = SkydiveHandoffTask(
+                                task.id,
+                                task.user,
+                                task.packageName,
+                                task.token,
+                                candidate.childTaskIds,
+                                candidate.childTaskUserIds,
+                            )
+                            if (focus != null && confirmsSkydiveHandoff(source, candidate, focus)) {
+                                candidate.packageName
+                            } else {
+                                null
+                            }
+                        }
+                    }
+                }.getOrNull()
+                BackgroundTaskHandoff(HandoffMoveState.MOVED, main)
+            },
+            retryConfirmation = {
+                val retry = SystemClock.uptimeMillis() < deadline &&
+                    virtualDisplay?.display?.isValid == true && !isKeyguardLocked()
+                if (!retry) {
+                    false
+                } else {
+                    try {
+                        Thread.sleep(120L)
+                        true
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        false
+                    }
+                }
+            },
+        )
+        moveFailure?.let { throw it }
+        if (result.state == HandoffMoveState.NOT_MOVED) {
+            return Bundle().apply {
                 putBoolean(Proto.OK, true)
                 putBoolean(Proto.SKYDIVE_HANDOFF_MOVED, false)
             }
         }
-        val taskId = rootTaskInfoType.getField("taskId").getInt(chosen)
-        val topPkg = (rootTaskInfoType.getField("topActivity").get(chosen) as? ComponentName)?.packageName
-        try {
-            Class.forName("android.app.IActivityTaskManager")
-                .getMethod("moveRootTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-                .invoke(taskManager, taskId, Display.DEFAULT_DISPLAY)
-        } catch (e: InvocationTargetException) {
-            throw SessionFault("handoffFailed", e.targetException?.message)
-        }
-        Bundle().apply {
+        val packageName = result.packageName ?:
+            throw SessionFault("handoffUnconfirmed", "main display focus was not confirmed")
+        return Bundle().apply {
             putBoolean(Proto.OK, true)
             putBoolean(Proto.SKYDIVE_HANDOFF_MOVED, true)
-            topPkg?.let { putString(Proto.SKYDIVE_TOP_PKG, it) }
+            putString(Proto.SKYDIVE_TOP_PKG, packageName)
         }
     }
+
+    private fun skydiveHandoffTask(row: Any, displayId: Int): SkydiveHandoffTask? = runCatching {
+        if (!rootTaskInfoType.isInstance(row) || rootTaskInfoType.getField("displayId").getInt(row) != displayId) return@runCatching null
+        val component = rootTaskInfoType.getField("topActivity").get(row) as? ComponentName ?: return@runCatching null
+        val taskId = rootTaskInfoType.getField("taskId").getInt(row)
+        val userId = rootTaskInfoType.getField("userId").getInt(row)
+        val token = rootTaskInfoType.getField("token").get(row) ?: return@runCatching null
+        val childTaskIds = rootTaskInfoType.getField("childTaskIds").get(row) as? IntArray ?: return@runCatching null
+        val childTaskUserIds = rootTaskInfoType.getField("childTaskUserIds").get(row) as? IntArray ?: return@runCatching null
+        SkydiveHandoffTask(
+            taskId = taskId,
+            userId = userId,
+            packageName = component.packageName,
+            token = token,
+            childTaskIds = childTaskIds,
+            childTaskUserIds = childTaskUserIds,
+            visible = rootTaskInfoType.getField("isVisible").getBoolean(row),
+            focused = rootTaskInfoType.getField("isFocused").getBoolean(row),
+        )
+    }.getOrNull()
 
     private fun handleLaunch(request: Bundle): Bundle = synchronized(inputLock) {
         val gen = sessionGen.get()
@@ -536,9 +637,13 @@ internal class SkydiveStreamSession(private val context: Context) {
         val gen = sessionGen.get()
         val dispId = targetDisplayId
         if (!active || dispId < 0) throw SessionFault("notActive")
+        val action = request.getString(Proto.SKYDIVE_ACTION) ?: throw SessionFault("invalidArguments")
+        if (action == "touch_cancel") {
+            drag.cancel()
+            return@synchronized Bundle().apply { putBoolean(Proto.OK, true) }
+        }
         if (runCatching { isKeyguardLocked() }.getOrDefault(false)) throw SessionFault("locked")
 
-        val action = request.getString(Proto.SKYDIVE_ACTION) ?: throw SessionFault("invalidArguments")
         when (action) {
             "tap" -> {
                 val x = request.getInt(Proto.X)
@@ -551,30 +656,14 @@ internal class SkydiveStreamSession(private val context: Context) {
                 val dur = request.getLong(Proto.DURATION_MS, 650L).coerceIn(100L, 10_000L)
                 injectLongPress(dispId, x, y, dur, gen)
             }
-            "touch_down" -> {
-                val x = request.getInt(Proto.X)
-                val y = request.getInt(Proto.Y)
-                val down = SystemClock.uptimeMillis()
-                activeTouchDownTime = down
-                sendSingleMotion(dispId, MotionEvent.ACTION_DOWN, x.toFloat(), y.toFloat(), down)
-            }
-            "touch_move" -> {
-                val x = request.getInt(Proto.X)
-                val y = request.getInt(Proto.Y)
-                val down = if (activeTouchDownTime > 0L) activeTouchDownTime else {
-                    val now = SystemClock.uptimeMillis()
-                    activeTouchDownTime = now
-                    sendSingleMotion(dispId, MotionEvent.ACTION_DOWN, x.toFloat(), y.toFloat(), now)
-                    now
+            "touch_down", "touch_move", "touch_up" -> {
+                val x = request.getInt(Proto.X).toFloat()
+                val y = request.getInt(Proto.Y).toFloat()
+                when (action) {
+                    "touch_down" -> drag.down(dispId, x, y, SystemClock.uptimeMillis())
+                    "touch_move" -> drag.move(x, y)
+                    else -> drag.up(x, y)
                 }
-                sendSingleMotion(dispId, MotionEvent.ACTION_MOVE, x.toFloat(), y.toFloat(), down)
-            }
-            "touch_up" -> {
-                val x = request.getInt(Proto.X)
-                val y = request.getInt(Proto.Y)
-                val down = if (activeTouchDownTime > 0L) activeTouchDownTime else SystemClock.uptimeMillis()
-                activeTouchDownTime = 0L
-                sendSingleMotion(dispId, MotionEvent.ACTION_UP, x.toFloat(), y.toFloat(), down)
             }
             "swipe" -> {
                 val x0 = request.getInt(Proto.X)
@@ -1129,13 +1218,17 @@ internal class SkydiveStreamSession(private val context: Context) {
     }
 
     private fun sendSingleMotion(displayId: Int, action: Int, x: Float, y: Float, downTime: Long) {
-        val event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0)
-        event.source = InputDevice.SOURCE_TOUCHSCREEN
-        try {
-            injectEvent(displayId, event)
-        } finally {
-            event.recycle()
+        val finger = MotionEvent.PointerProperties().apply {
+            id = 0
+            toolType = MotionEvent.TOOL_TYPE_FINGER
         }
+        val point = MotionEvent.PointerCoords().apply {
+            this.x = x
+            this.y = y
+            pressure = if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) 0f else 1f
+            size = 1f
+        }
+        sendMultiMotion(displayId, action, 1, arrayOf(finger), arrayOf(point), downTime)
     }
 
     private fun sendMultiMotion(
@@ -1234,7 +1327,7 @@ internal class SkydiveStreamSession(private val context: Context) {
 
         // A missing explicit package must not open a similarly named app.
         if (PACKAGE_REGEX.matches(trimmed)) {
-            return pm.getLaunchIntentForPackage(trimmed)?.let { trimmed to it }
+            return SystemAppLaunches.intent(pm, trimmed)?.let { trimmed to it }
         }
 
         // 2. Caller candidates + built-in alias table
@@ -1243,12 +1336,11 @@ internal class SkydiveStreamSession(private val context: Context) {
             addAll(SkydiveAppAliases.resolve(trimmed))
         }
         for (pkg in candidates) {
-            pm.getLaunchIntentForPackage(pkg)?.let { return pkg to it }
+            SystemAppLaunches.intent(pm, pkg)?.let { return pkg to it }
         }
 
         // 3. Fuzzy match against all launchable activities (exact label first, then contains)
-        val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = runCatching { pm.queryIntentActivities(mainIntent, 0) }.getOrDefault(emptyList())
+        val apps = runCatching { SystemAppLaunches.mainActivities(pm) }.getOrDefault(emptyList())
         val needle = trimmed.lowercase()
         var containsMatch: String? = null
         for (info in apps) {
@@ -1256,14 +1348,14 @@ internal class SkydiveStreamSession(private val context: Context) {
             val label = runCatching { info.loadLabel(pm).toString() }.getOrDefault("")
             val labelLower = label.trim().lowercase()
             if (labelLower == needle || pkg.lowercase() == needle) {
-                pm.getLaunchIntentForPackage(pkg)?.let { return pkg to it }
+                SystemAppLaunches.intent(pm, pkg)?.let { return pkg to it }
             }
             if (containsMatch == null && (labelLower.contains(needle) || pkg.lowercase().contains(needle))) {
                 containsMatch = pkg
             }
         }
         if (containsMatch != null) {
-            pm.getLaunchIntentForPackage(containsMatch)?.let { return containsMatch to it }
+            SystemAppLaunches.intent(pm, containsMatch)?.let { return containsMatch to it }
         }
         return null
     }
@@ -1323,21 +1415,8 @@ internal class SkydiveStreamSession(private val context: Context) {
         return defaultDisplaySize()
     }
 
-    private fun defaultDisplaySize(): Pair<Int, Int> {
-        val disp = displays.getDisplay(Display.DEFAULT_DISPLAY)
-        if (disp != null) {
-            val mode = disp.mode
-            if (mode != null && mode.physicalWidth > 0 && mode.physicalHeight > 0) {
-                val rot = disp.rotation
-                return if (rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270) {
-                    mode.physicalHeight to mode.physicalWidth
-                } else {
-                    mode.physicalWidth to mode.physicalHeight
-                }
-            }
-        }
-        return 1080 to 2400
-    }
+    private fun defaultDisplaySize(): Pair<Int, Int> =
+        displays.mainScreenGeometry()?.let { it.width to it.height } ?: (1080 to 2400)
 
     @SuppressLint("PrivateApi")
     private fun clipboardService(): Any? {
@@ -1551,4 +1630,34 @@ internal inline fun typeSkydiveAsciiPrefix(text: String, typeChunk: (String) -> 
         offset = end
     }
     return ""
+}
+
+/** Only serial input calls own the finger. Cancellation cannot become an Up (and thus a tap). */
+internal class SkydiveDragInput(private val send: (Int, Int, Float, Float, Long) -> Unit) {
+    private data class Held(val display: Int, val x: Float, val y: Float, val downTime: Long)
+    private var held: Held? = null
+
+    fun down(display: Int, x: Float, y: Float, now: Long) {
+        cancel()
+        send(display, MotionEvent.ACTION_DOWN, x, y, now)
+        held = Held(display, x, y, now)
+    }
+
+    fun move(x: Float, y: Float) {
+        val touch = held ?: return
+        send(touch.display, MotionEvent.ACTION_MOVE, x, y, touch.downTime)
+        held = touch.copy(x = x, y = y)
+    }
+
+    fun up(x: Float, y: Float) {
+        val touch = held ?: return
+        send(touch.display, MotionEvent.ACTION_UP, x, y, touch.downTime)
+        held = null
+    }
+
+    fun cancel() {
+        val touch = held ?: return
+        held = null
+        send(touch.display, MotionEvent.ACTION_CANCEL, touch.x, touch.y, touch.downTime)
+    }
 }

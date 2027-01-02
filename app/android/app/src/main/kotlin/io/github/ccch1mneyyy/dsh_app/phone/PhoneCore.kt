@@ -8,6 +8,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenElement
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ElementKind
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.DispatchTargetMatch
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
+import java.io.File
 import java.time.ZoneId
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
@@ -31,6 +32,7 @@ interface PhoneEnv {
     fun existingReplayDriver(owner: PhoneTasks.Owner, app: PhoneAppIdentity): PhoneDriver? = null
     fun a11yState(): A11yState
     /** Why the background display can't be used, as a sentence for the model. */
+    fun preferBackground(): Boolean = false
     fun backgroundUnavailable(): String
     fun system(): SystemApi
     fun androidShell(): PhoneShellExecutor? = null
@@ -46,6 +48,12 @@ interface PhoneEnv {
      */
     fun beforeHandoff(screen: PhoneScreen, owner: PhoneTasks.Owner): String? = null
     fun sleep(ms: Long) = Thread.sleep(ms)
+    /** 终端权限的三档；默认原版（不给终端）。 */
+    fun shellMode(): ShellMode = ShellMode.ORIGINAL
+    /** 进阶模式下用户勾选的命令；空集合等于什么都不让跑。 */
+    fun allowedCommands(): Set<String> = emptySet()
+    fun cacheDir(): File? = null
+    fun sdcardAllowed(): Boolean = false
     fun nowMs(): Long = SerialWorker.now()
     /** Pure native skill lookup/substitution; returned plans use the ordinary runtime. */
     fun resolvePlanSkill(name: String, params: Map<String, Any?>, owner: PhoneTasks.Owner): Either<String, PhonePlan> =
@@ -66,12 +74,15 @@ interface PhoneEnv {
  * never falling back across screens), the safety rules, the selected serial worker with per-call budgets,
  * the post-action screen, and the action log. [call] is what the MCP server invokes.
  */
-class PhoneCore(
+class PhoneCore internal constructor(
     private val env: PhoneEnv,
     val tasks: PhoneTasks,
     val log: ActionLog,
     val worker: SerialWorker = SerialWorker("dsh-phone"),
     val skillTrace: PhoneTaskTrace = PhoneTaskTrace(),
+    private val runRootCommand: (String, String, Long) -> RootShell.Result = { summary, command, timeout ->
+        RootShell.execute(env, summary, command, timeout)
+    },
     private val onExecution: (PhoneTasks.Owner) -> (((() -> Unit) -> Boolean)?) = { owner ->
         { update -> tasks.runIfCurrent(owner, update) }
     },
@@ -84,13 +95,17 @@ class PhoneCore(
 
     // An abandoned body may overlap a later execution of the same Owner. Keep its display
     // serial with that body, not a mutable Core-wide field or a fresh lookup when say runs.
-    private val executionStatus = ThreadLocal<((() -> Unit) -> Boolean)>()
+    private class ExecutionStatus(val guard: (() -> Unit) -> Boolean) {
+        var stepPrefix = ""
+    }
+    private val executionStatus = ThreadLocal<ExecutionStatus>()
 
     /** The overlay's status line; 免确认 stays visible the whole time nothing is asked. */
     private fun say(owner: PhoneTasks.Owner, text: String) {
         if (!current(owner)) return
-        val guard = executionStatus.get() ?: return
-        env.gate()?.status(if (safety.waived()) ui.get("phone_waived_status", "免确认 · %1\$s", text) else text, guard) // l10n:keep test default
+        val status = executionStatus.get() ?: return
+        val line = status.stepPrefix + text
+        env.gate()?.status(if (safety.waived()) ui.get("phone_waived_status", "免确认 · %1\$s", line) else line, status.guard) // l10n:keep test default
     }
 
     /** The screen of the last screen-based call, for `handoff`. */
@@ -132,11 +147,15 @@ class PhoneCore(
     private val publishedFrames = mutableMapOf<PhoneScreen, SeenFrame>()
     @Volatile private var observedScreen: Pair<PhoneTasks.Owner, PhoneScreen>? = null
 
-    /** The current task's last returned screen; a task without an observation starts on MAIN. */
+    /** The operator and implicit reads follow the last observation of this task only. */
     fun lastObservedScreen(): PhoneScreen {
-        val owner = tasks.activeOwner() ?: return PhoneScreen.MAIN
-        return observedScreen?.takeIf { it.first.taskId == owner.taskId && it.first.lifecycle == owner.lifecycle }
-            ?.second ?: PhoneScreen.MAIN
+        if (env.preferBackground()) return PhoneScreen.BACKGROUND
+        val owner = tasks.activeOwner()
+        val seen = observedScreen
+        if (owner != null && seen != null && seen.first.taskId == owner.taskId && seen.first.lifecycle == owner.lifecycle) {
+            return seen.second
+        }
+        return PhoneScreen.MAIN
     }
 
     /**
@@ -219,6 +238,7 @@ class PhoneCore(
             return Either.Left(ToolOutput("原手机路线来源已失效，未执行。", isError = true)) // l10n:keep replay result
         val screen = SkillReplaySupport.screen(selection.bundle.route)
             ?: return Either.Left(ToolOutput("当前执行器不支持这条完整路线，未执行。", isError = true)) // l10n:keep replay result
+        if (screen == PhoneScreen.MAIN && env.preferBackground()) return Either.Left(ToolOutput(VIRTUAL_ONLY, true))
         val app = PhoneAppIdentity(selection.app.packageName, selection.app.uid)
         val originalDriver = if (screen == PhoneScreen.BACKGROUND) {
             env.existingReplayDriver(owner, app)?.takeIf { it.screen == PhoneScreen.BACKGROUND }
@@ -327,14 +347,30 @@ class PhoneCore(
             summary = REPLAY, decision = "ok")
     }
 
+    // Choose before preparation so the screen lease, safety checks and driver agree. Explicit
+    // routes (including a user handoff), screen IDs and recorded skills keep their own target.
+    private fun routedArgs(name: String, args: Map<String, Any?>): Args {
+        val routed = args.toMutableMap()
+        if (env.preferBackground()) {
+            when (name) {
+                PhoneToolCatalog.OPEN -> if ("background" !in args) routed["background"] = true
+                PhoneToolCatalog.SCREEN -> if ("background" !in args) routed["background"] = true
+                PhoneToolCatalog.RUN -> if ("steps" in args && "screen" !in args) {
+                    routed["screen"] = "background"
+                }
+            }
+        }
+        return Args(routed)
+    }
+
     /** Sessions owns begin/callStarted; initial PM preparation runs before resource admission. */
     internal fun prepareCall(name: String, args: Map<String, Any?>, owner: PhoneTasks.Owner,
                              exactOpenPackage: Boolean = false, remainingMs: () -> Long = { MAX_TOTAL_MS }): Either<ToolOutput, PreparedCall> {
         val completion = planCompletion(name)
         val result = try { ownedPlanPreparation(name, owner) {
-            prepare(name, Args(args.toMap()), owner, completion = completion, exactOpenPackage = exactOpenPackage)
+            prepare(name, routedArgs(name, args), owner, completion = completion, exactOpenPackage = exactOpenPackage)
         } }
-        catch (_: InterruptedException) { Thread.currentThread().interrupt(); Either.Left(stoppedOut(name)) }
+        catch (_: InterruptedException) { Thread.currentThread().interrupt(); Either.Left(interruptedOut(name, owner)) }
         catch (e: Exception) { Either.Left(failedOut(name, e)) }
         return when (result) {
             is Either.Left -> {
@@ -382,7 +418,7 @@ class PhoneCore(
         val owner = AtomicReference(admittedOwner)
         if (admittedOwner == null) tasks.callStarted()
         try {
-            return runCall(name, Args(args), owner)
+            return runCall(name, routedArgs(name, args), owner)
         } finally {
             if (admittedOwner == null) tasks.callEnded(owner.get())
         }
@@ -495,8 +531,7 @@ class PhoneCore(
                 }
                 Out(text, error = true, summary = name, decision = "timeout")
             }
-            SerialWorker.Outcome.Interrupted -> if (Thread.currentThread().isInterrupted) callerInterruptedOut(name, owner)
-                else stoppedOut(name)
+            SerialWorker.Outcome.Interrupted -> interruptedOut(name, owner)
             is SerialWorker.Outcome.Failed -> failedOut(name, outcome.error)
         }
         // A later owner check can reject delivery after the system already returned a receipt.
@@ -677,7 +712,7 @@ class PhoneCore(
         }
         if (!current(owner)) return stoppedOut(name)
         val displayGuard = onExecution(owner) ?: return stoppedOut(name)
-        executionStatus.set(displayGuard)
+        executionStatus.set(ExecutionStatus(displayGuard))
         try {
             if (tasks.isPaused && prepared?.userTakeover == null) {
                 if (admitted != null) return Out("用户已暂停本任务，没有执行。请等待用户恢复。", error = true, summary = name, decision = "paused") // l10n:keep agent pause result
@@ -701,6 +736,12 @@ class PhoneCore(
             if (call.replay != null) return replay(call, scope, owner)
             return when (name) {
                 PhoneToolCatalog.ANDROID_SHELL -> androidShell(a, scope, owner)
+                PhoneToolCatalog.SHELL -> RootShell.run(env, a, runRootCommand).let {
+                    Out(it.text, error = it.error, summary = it.summary, decision = it.decision)
+                }
+                PhoneToolCatalog.INSTALL_APK -> RootShell.installApk(env, a, runRootCommand).let { output ->
+                    Out(output.text, error = output.error, summary = output.summary, decision = output.decision)
+                }
                 PhoneToolCatalog.APPS -> apps(a, owner)
                 PhoneToolCatalog.OPEN -> if (call.runtimePlan != null)
                     runPlan(call, scope, owner, deadline, deadlineElapsedMs, legacy = true, progress = progress, systemReceipt = systemReceipt)
@@ -779,7 +820,7 @@ class PhoneCore(
         }
         if (name !in LITERAL_TOOLS && name != PhoneToolCatalog.KEY && name != PhoneToolCatalog.COLLECT) return null
         val sid = a.str("screen")
-        val which = if (name == PhoneToolCatalog.KEY && sid == null) PhoneScreen.MAIN
+        val which = if (name == PhoneToolCatalog.KEY && sid == null) lastObservedScreen()
             else PhoneScreen.ofScreenId(sid ?: return null) ?: return null
         val id = a.int("id")
         val action = when (name) {
@@ -865,6 +906,8 @@ class PhoneCore(
         }
         fun updateProgress(state: RuntimeProgress) {
             latestProgress = state
+            // Only the plan's own counts. Keep the existing redacted action text.
+            if (plan.steps.size > 1) executionStatus.get()?.stepPrefix = "${state.currentStep}/${plan.steps.size} · "
             val receipt = inputReceipt?.takeIf { it.step == state.currentStep }?.message()
             // The caller can return while the worker is still alive. Publish acknowledgement and
             // completed-row status together, and retire this receipt when the interpreter advances.
@@ -1697,8 +1740,10 @@ class PhoneCore(
     }
 
     private fun androidShell(a: Args, scope: SerialWorker.Scope, owner: PhoneTasks.Owner): Out {
-        val request = PhoneAndroidShell.parse(a) ?: return Out(
-            Json.write(PhoneAndroidShell.failure("invalidArguments")), error = true)
+        val request = when (val parsed = PhoneAndroidShell.parse(a)) {
+            is Either.Left -> return Out(Json.write(parsed.value), error = true)
+            is Either.Right -> parsed.value
+        }
         // Arbitrary system effects cannot become an implicitly verified UI replay route.
         skillTrace.markIncomplete(owner, PhoneTaskTrace.Gap.UNCERTAIN_RESULT)
         val result = PhoneAndroidShell.run(request, owner, tasks, scope, env.androidShell(),
@@ -1721,7 +1766,7 @@ class PhoneCore(
         val q = a.str("query")
         val listed = env.system().apps()
         if (!current(owner)) return stoppedOut("apps")
-        val all = listed.filter { it.packageName != SafetyRules.OWN_PACKAGE }.sortedBy { it.label }
+        val all = listed.filterNot { SafetyRules.isOwnCollectPackage(it.packageName, env.installedPackage) }.sortedBy { it.label }
         val hits = AppMatch.filter(all, q)
         if (hits.isEmpty()) return Out(if (q == null) "没读到应用列表。" else "没有找到名称或包名含「$q」的应用。", summary = ui.get("phone_log_apps", "列出应用")) // l10n:keep test default
         val shown = hits.take(MAX_APPS)
@@ -1758,10 +1803,19 @@ class PhoneCore(
                         selectedApp: AppEntry? = null, completion: PlanCallCompletion? = null,
                         exactOpenPackage: Boolean = false): Either<Out, PreparedCall> {
         if (!current(owner)) return Either.Left(stoppedOut(name))
+        if (name == PhoneToolCatalog.SHELL && env.preferBackground() && !RootShell.isLocalApkInstall(a))
+            return Either.Left(Out(VIRTUAL_ONLY, error = true, decision = "refused:main"))
+        if (name == PhoneToolCatalog.INSTALL_APK && !RootShell.isInstallApkArgs(a)) {
+            val refusal = Out("请提供手机存储中的完整绝对 APK 路径和可选的整数超时。",
+                error = true, summary = name, decision = "refused:arguments")
+            return Either.Left(refusal)
+        }
         if (name == PhoneToolCatalog.RUN || name in LITERAL_TOOLS && a.provided(literalParameter(name))) {
             val plan = try { parseRuntimePlan(name, a, owner, completion) } catch (e: PlanParseException) {
                 return Either.Left(Out(e.message ?: "计划参数不正确。", error = true, decision = "refused:arguments")) // l10n:keep
             }
+            if (plan.screen == PhoneScreen.MAIN && env.preferBackground())
+                return Either.Left(Out(VIRTUAL_ONLY, error = true, decision = "refused:main"))
             if (!a.provided("skill")) completion?.bind(owner, plan)
             val opens = plan.steps.map { it.action }.filterIsInstance<PlanAction.Open>().associateWith { action ->
                 when (val prepared = prepare(PhoneToolCatalog.OPEN, openArgs(action, plan.screen), owner)) {
@@ -1778,12 +1832,16 @@ class PhoneCore(
             is Either.Left -> return Either.Left(Out(route.value, error = true))
             is Either.Right -> route.value
         }
+        // A background open briefly leases MAIN for the foreground-package check only.
+        if (screens == listOf(PhoneScreen.MAIN) && name != PhoneToolCatalog.HANDOFF && env.preferBackground()) {
+            return Either.Left(Out(VIRTUAL_ONLY, error = true, decision = "refused:main"))
+        }
         var launch: SystemLaunch? = null
         var requestedApp = selectedApp
         when (name) {
             PhoneToolCatalog.ANDROID_SHELL -> {
-                if (PhoneAndroidShell.parse(a) == null) return Either.Left(Out(
-                    Json.write(PhoneAndroidShell.failure("invalidArguments")), error = true))
+                val parsed = PhoneAndroidShell.parse(a)
+                if (parsed is Either.Left) return Either.Left(Out(Json.write(parsed.value), error = true))
                 if (env.isLocked()) return Either.Left(Out(
                     Json.write(PhoneAndroidShell.failure("locked")), error = true))
             }
@@ -2161,19 +2219,19 @@ class PhoneCore(
 
     // ── Screens ─────────────────────────────────────────────────────────────────────
 
-    private fun unavailable(screen: PhoneScreen): String = when (screen) {
-        PhoneScreen.BACKGROUND -> env.backgroundUnavailable()
-        PhoneScreen.MAIN -> when (env.a11yState()) {
-            A11yState.ENABLED_NOT_CONNECTED -> {
-                env.notifyFix("a11y")
-                // l10n:keep agent tool result
-                "无障碍服务没连上（被系统关了或还在启动）：已通知用户到系统设置重新打开。仍可调用 apps / open / intent / notify / clipboard / calendar_list。"
-            }
-            else -> {
-                env.notifyFix("a11y")
-                // l10n:keep agent tool result
-                "无障碍没开，暂时看不了屏幕：已请用户在 系统设置 → 无障碍 里打开「DSH 手机操控」，打开后再读屏就行。仍可调用 apps / open / intent / notify / clipboard / calendar_list。"
-            }
+    private fun unavailable(screen: PhoneScreen, reason: String? = null): String {
+        if (screen == PhoneScreen.BACKGROUND) return reason ?: env.backgroundUnavailable()
+        val state = env.a11yState()
+        if (state != A11yState.CONNECTED) env.notifyFix("a11y")
+        return reason ?: when (state) {
+            // l10n:keep agent tool result
+            A11yState.CONNECTED -> "主屏暂时不可用，请稍后重新读屏。"
+            // l10n:keep agent tool result
+            A11yState.ENABLED_NOT_CONNECTED ->
+                "无障碍服务没连上（被系统关了或还在启动），请用户到系统设置重新打开。仍可调用 apps / open / intent / notify / clipboard / calendar_list。"
+            // l10n:keep agent tool result
+            A11yState.DISABLED ->
+                "无障碍没开，暂时看不了屏幕。请用户在 系统设置 → 无障碍 里打开「DSH 手机操控」，打开后再读屏就行。仍可调用 apps / open / intent / notify / clipboard / calendar_list。"
         }
     }
 
@@ -2186,10 +2244,7 @@ class PhoneCore(
         } catch (e: Exception) {
             Availability(false, null)
         }
-        if (!av.ok) {
-            if (screen == PhoneScreen.MAIN) env.notifyFix("a11y")
-            return Either.Left(av.reason ?: unavailable(screen))
-        }
+        if (!av.ok) return Either.Left(unavailable(screen, av.reason))
         return Either.Right(d)
     }
 
@@ -2197,7 +2252,7 @@ class PhoneCore(
 
     /** Admission uses the same argument coercion and routing as the actual tool body. */
     fun requiredScreens(name: String, args: Map<String, Any?>): Either<String, List<PhoneScreen>> {
-        return requiredScreens(name, Args(args))
+        return requiredScreens(name, routedArgs(name, args))
     }
 
     private fun requiredScreens(name: String, a: Args): Either<String, List<PhoneScreen>> {
@@ -2206,6 +2261,7 @@ class PhoneCore(
         } catch (e: PlanParseException) { Either.Left(e.message ?: "计划参数不正确。") } // l10n:keep
         return when (name) {
             PhoneToolCatalog.APPS, PhoneToolCatalog.NOTIFY, PhoneToolCatalog.CLIPBOARD,
+            PhoneToolCatalog.INSTALL_APK,
             PhoneToolCatalog.CALENDAR_LIST -> Either.Right(emptyList())
             PhoneToolCatalog.OPEN -> Either.Right(if (a.bool("background") == true)
                 listOf(PhoneScreen.MAIN, PhoneScreen.BACKGROUND) else listOf(PhoneScreen.MAIN))
@@ -2218,7 +2274,7 @@ class PhoneCore(
             PhoneToolCatalog.COLLECT, PhoneToolCatalog.KEY, FOCUS_TEXT -> {
                 val parameter = actionScreenParameter(name)
                 val id = a.str(parameter)
-                if (name == PhoneToolCatalog.KEY && id == null) Either.Right(listOf(PhoneScreen.MAIN))
+                if (name == PhoneToolCatalog.KEY && id == null) Either.Right(listOf(lastObservedScreen()))
                 else when (val route = routeScreenId(id, name)) {
                     is Either.Left -> route
                     is Either.Right -> Either.Right(listOf(route.value))
@@ -3034,7 +3090,7 @@ class PhoneCore(
         }
         val sid = a.str("screen")
         val which = if (sid == null) {
-            PhoneScreen.MAIN
+            lastObservedScreen()
         } else {
             when (val r = routeScreenId(sid)) {
                 is Either.Left -> return Out(r.value, error = true)
@@ -3110,6 +3166,9 @@ class PhoneCore(
             HandoffResult.CONTINUE -> {
                 skillTrace.handoffContinued(owner)
                 lastScreen = PhoneScreen.MAIN
+                if (env.preferBackground() && !explicit) {
+                    return Out(prefix + "用户已继续。请在内置虚拟屏重新读屏。", summary = "handoff", decision = "continue") // l10n:keep agent handoff result
+                }
                 val screen = mainScreenAfter(owner)
                 if (!current(owner)) return stoppedOut("handoff")
                 if (explicit && (screen == null || screen.hidden || screen.secure)) {
@@ -3143,16 +3202,15 @@ class PhoneCore(
         }
     }
 
-    private fun callerInterruptedOut(summary: String, owner: PhoneTasks.Owner?): Out {
-        // The caller stopped receiving this result. Only a stop of this exact lifetime identifies its source.
+    private fun interruptedOut(summary: String, owner: PhoneTasks.Owner?): Out {
+        // The caller or the worker can be interrupted. Only this exact lifetime identifies who stopped it.
         val state = tasks.snapshot()
         val source = state.stopSource.takeIf { owner?.active == true && state.id == owner.taskId && state.lifecycle == owner.lifecycle + 1 }
         return when (source) {
             PhoneTasks.StopSource.USER -> stoppedOut(summary)
-            PhoneTasks.StopSource.ENVIRONMENT, PhoneTasks.StopSource.SCREEN_OFF ->
-                Out(PhoneTasks.ENV_STOPPED_MESSAGE + "。", error = true, summary = summary, decision = "interrupted")
-            null -> Out("本次手机调用被中断。请先核对回执和当前状态，不要自动重试。", // l10n:keep agent interruption result
+            null -> Out(PhoneTasks.INTERRUPTED_MESSAGE + "。",
                 error = true, summary = summary, decision = "interrupted")
+            else -> Out(source.message + "。", error = true, summary = summary, decision = "interrupted")
         }
     }
 
@@ -3160,6 +3218,7 @@ class PhoneCore(
         summary = summary, decision = "stopped")
 
     companion object {
+        private const val VIRTUAL_ONLY = "不打扰模式下仅使用 DSH 内置 Android 虚拟屏。请用 open(app, background:true) 或 screen(background:true)，不要用 Ubuntu 桌面或主屏重试。" // l10n:keep agent tool result
         private fun completeInputFrame(frame: RuntimeFrame) = frame.complete && frame.targetComplete && frame.formatted.hidden == 0
 
         /** Reuse the tap's existing capture; an unchanged unrelated focus is never a new input target. */
@@ -3233,7 +3292,8 @@ class PhoneCore(
 
         /** The call's own time, not counting waits for the person. */
         fun budgetMs(tool: String): Long = when (tool) {
-            PhoneToolCatalog.ANDROID_SHELL -> 120_000L
+            PhoneToolCatalog.ANDROID_SHELL, PhoneToolCatalog.SHELL,
+            PhoneToolCatalog.INSTALL_APK -> 120_000L
             PhoneToolCatalog.APPS -> 15_000L
             PhoneToolCatalog.NOTIFY, PhoneToolCatalog.CLIPBOARD -> 10_000L
             PhoneToolCatalog.OPEN, PhoneToolCatalog.INTENT -> 25_000L

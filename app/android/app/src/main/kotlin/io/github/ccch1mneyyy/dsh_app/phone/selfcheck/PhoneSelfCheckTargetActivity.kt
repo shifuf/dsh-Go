@@ -141,7 +141,6 @@ internal object PhoneSelfCheckTarget {
         @Volatile internal var teardownCheck: (() -> Unit)? = null
         internal var finishingInstance: Activity? = null
         @Volatile internal var app: Context? = null
-        internal var appTask: ActivityManager.AppTask? = null
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -188,7 +187,7 @@ internal object PhoneSelfCheckTarget {
                         return@FutureTask Unit
                     val intent = Intent(activity, PhoneSelfCheckTargetActivity::class.java).apply {
                         identifier = TargetContract.identifier(ticket.state.targetRun)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
                     }
                     val manager = activity.getSystemService(ActivityManager::class.java)
                     if (!manager.isActivityStartAllowedOnDisplay(activity, displayId, intent))
@@ -258,7 +257,6 @@ internal object PhoneSelfCheckTarget {
                 ticket.finishJob = null
                 ticket.teardownJob = null
                 ticket.teardownCheck = null
-                ticket.appTask = null
                 ticket.frameJobs.fill(null)
                 break
             }
@@ -267,30 +265,24 @@ internal object PhoneSelfCheckTarget {
         return snapshot(ticket)
     }
 
-    /** Absence and Binder exceptions are not proof that a queued launch never happened. */
+    /** An excluded task can disappear from AppTasks as soon as its last window closes. */
     private fun inspectTask(ticket: Ticket) {
         val app = ticket.app ?: return
         try {
-            val candidates = ticket.appTask?.let { listOf(it) }
-                ?: app.getSystemService(ActivityManager::class.java).appTasks
+            val readStamp = ticket.state.taskReadStamp()
+            val candidates = app.getSystemService(ActivityManager::class.java).appTasks
             for (task in candidates) {
-                val readStamp = ticket.state.taskReadStamp()
                 val info = task.taskInfo
-                if (info.baseIntent.component?.packageName != app.packageName) continue
-                // TaskInfo.displayId is hidden on the Android versions supported by this probe.
-                // Preserve the actual display fact; an unreadable field must not acknowledge cleanup.
-                val displayId = info.javaClass.getField("displayId").getInt(info)
-                if (ticket.state.observeTask(readStamp, info.taskId, info.baseIntent.component?.className,
-                        info.baseIntent.identifier, displayId, info.isRunning,
-                        info.numActivities, info.topActivity == null)) {
-                    ticket.appTask = task
-                    return
-                }
+                if (!ticket.state.ownsTaskId(info.taskId) && info.baseIntent.identifier != TargetContract.identifier(ticket.state.targetRun)) continue
+                if (info.baseIntent.component?.packageName != app.packageName) return
+                // The Activity records its display on registration. TaskInfo.displayId is hidden on Android 15.
+                ticket.state.observeTask(readStamp, info.taskId, info.baseIntent.component?.className,
+                    info.baseIntent.identifier, null, info.isRunning, info.numActivities, info.topActivity == null)
+                return
             }
-        } catch (_: ReflectiveOperationException) {
-            // Missing or blocked hidden API evidence leaves this original ticket pending.
+            ticket.state.taskRemoved(readStamp)
         } catch (_: RuntimeException) {
-            // Retain the ticket and retry. In particular, a removed AppTask can throw here.
+            // An AppTask removed during enumeration can throw. Only a complete snapshot counts.
         }
     }
 

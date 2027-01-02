@@ -20,6 +20,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.a11y.ImageGeometry
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ImageObservation
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.VisualFrame
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenFormat
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.hasInputError
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.Box
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.NativeReadObservation
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.SubtreeRead
@@ -39,12 +40,14 @@ import android.os.Process
 import android.os.SystemClock
 import android.os.Trace
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAppIdentity
+import io.github.ccch1mneyyy.dsh_app.phone.SystemAppLaunches
 import io.github.ccch1mneyyy.dsh_app.phone.TargetInfo
 import io.github.ccch1mneyyy.dsh_app.phone.WriteKind
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillClippedSources
 import io.github.ccch1mneyyy.dsh_app.phone.ActionDeadline
 import io.github.ccch1mneyyy.dsh_app.phone.PreparedInputFocus
 import android.text.InputType
+import android.util.DisplayMetrics
 import android.util.SparseArray
 import android.view.Display
 import android.view.InputDevice
@@ -133,6 +136,9 @@ class PrivilegedDisplayCore internal constructor(
     private val rootTasksMethod by lazy {
         Class.forName("android.app.IActivityTaskManager").getMethod("getAllRootTaskInfosOnDisplay", Int::class.javaPrimitiveType)
     }
+    private val focusTaskMethod by lazy {
+        Class.forName("android.app.IActivityTaskManager").getMethod("setFocusedTask", Int::class.javaPrimitiveType)
+    }
     private val removeTaskMethod by lazy {
         runCatching {
             Class.forName("android.app.IActivityTaskManager").getMethod("removeTask", Int::class.javaPrimitiveType)
@@ -206,6 +212,8 @@ class PrivilegedDisplayCore internal constructor(
                 response.putString("revision", Proto.REVISION)
                 response.putInt(Proto.PREVIEW_VERSION, 1)
                 response.putInt(Proto.VIEWPORT_VERSION, 1)
+                response.putInt(Proto.DEVICE_VIEWPORT_VERSION, 1)
+                response.putInt(Proto.DEVICE_LANDSCAPE_VIEWPORT_VERSION, 1)
                 response.putInt(Proto.TARGET_IDENTITY_VERSION, 1)
                 response.putInt(Proto.BACKGROUND_COORDINATES, 1)
                 response.putInt(Proto.AFTER_LOCAL_VISUAL, 1)
@@ -560,49 +568,65 @@ class PrivilegedDisplayCore internal constructor(
     }
 
     private fun handoffToMain(response: Bundle) {
+        val confirmationDeadline = SystemClock.uptimeMillis() + 1500
         val source = display?.display
         val result = if (source == null || source.displayId <= Display.DEFAULT_DISPLAY || !source.isValid ||
             displayApiReleased || Build.VERSION.SDK_INT < 34 || isKeyguardLocked())
             handoff.unavailable()
         else handoff.transfer(
-            current = { handoffRoot(source.displayId) },
-            move = { task ->
-                try {
-                    Class.forName("android.app.IActivityTaskManager")
-                        .getMethod("moveRootTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-                        .invoke(taskManager, task.id, Display.DEFAULT_DISPLAY)
-                    true
-                } catch (e: InvocationTargetException) {
-                    if (e.cause is SecurityException) false else throw e
-                } catch (_: ReflectiveOperationException) { false }
-                catch (_: SecurityException) { false }
-            },
-            onMain = { task ->
-                val match = rootTaskInfos(Display.DEFAULT_DISPLAY, allowRemoved = false).singleOrNull { row ->
-                    rootTaskInfoType.getField("displayId").getInt(row) == Display.DEFAULT_DISPLAY &&
-                        rootTaskInfoType.getField("taskId").getInt(row) == task.id &&
-                        rootTaskInfoType.getField("userId").getInt(row) == task.user &&
-                        rootTaskInfoType.getField("token").get(row) == task.token
-                }
-                if (match == null) null else {
-                    val focused = runCatching { readGlobalFocus() }.getOrNull()
-                    val pkg = (rootTaskInfoType.getField("topActivity").get(match) as? ComponentName)?.packageName
-                    val onTop = handoffRootIsLeaf(match, task.id, task.user) &&
-                        focused?.display == Display.DEFAULT_DISPLAY && focused.task == task.id &&
-                        rootTaskInfoType.getField("isVisible").getBoolean(match) &&
-                        rootTaskInfoType.getField("isFocused").getBoolean(match)
-                    BackgroundTaskHandoff(HandoffMoveState.MOVED, pkg?.takeIf { onTop && it == task.packageName })
-                }
-            })
+                current = { handoffRoot(source.displayId) },
+                move = { task ->
+                    try {
+                        Class.forName("android.app.IActivityTaskManager")
+                            .getMethod("moveRootTaskToDisplay", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                            .invoke(taskManager, task.id, Display.DEFAULT_DISPLAY)
+                        runCatching { focusTaskMethod.invoke(taskManager, task.id) }
+                        true
+                    } catch (e: InvocationTargetException) {
+                        if (e.cause is SecurityException) false else throw e
+                    } catch (_: ReflectiveOperationException) { false }
+                    catch (_: SecurityException) { false }
+                },
+                onMain = { task ->
+                    fun confirmation(root: OwnedTaskHandoff.Root): BackgroundTaskHandoff? {
+                        val match = rootTaskInfos(Display.DEFAULT_DISPLAY, allowRemoved = false).singleOrNull { row ->
+                            rootTaskInfoType.getField("displayId").getInt(row) == Display.DEFAULT_DISPLAY &&
+                                rootTaskInfoType.getField("taskId").getInt(row) == root.id &&
+                                rootTaskInfoType.getField("userId").getInt(row) == root.user &&
+                                rootTaskInfoType.getField("token").get(row) == root.token
+                        } ?: return null
+                        val focused = runCatching { readGlobalFocus() }.getOrNull()
+                        val pkg = (rootTaskInfoType.getField("topActivity").get(match) as? ComponentName)?.packageName
+                        val onTop = handoffRootIsLeaf(match, root.id, root.user) &&
+                            focused?.display == Display.DEFAULT_DISPLAY && focused.task == root.id &&
+                            rootTaskInfoType.getField("isVisible").getBoolean(match) &&
+                            rootTaskInfoType.getField("isFocused").getBoolean(match)
+                        return BackgroundTaskHandoff(HandoffMoveState.MOVED, pkg?.takeIf { onTop && it == root.packageName })
+                    }
+                    handoff.confirm(task, ::confirmation) {
+                        val retry = SystemClock.uptimeMillis() < confirmationDeadline &&
+                            display?.display?.isValid == true && !isKeyguardLocked()
+                        if (retry) sleepChecked(120)
+                        retry
+                    } ?: handoff.unavailable()
+                })
         response.putString(Proto.HANDOFF_STATE, result.state.wire)
         result.packageName?.let { response.putString(Proto.FG_PKG, it) }
     }
 
     private fun handoffRoot(id: Int): OwnedTaskHandoff.Root? {
         val rows = rootTaskInfos(id, allowRemoved = false)
-        val row = rows.singleOrNull { rootTaskInfoType.getField("isFocused").getBoolean(it) } ?: return null
-        if (rootTaskInfoType.getField("displayId").getInt(row) != id ||
-            !rootTaskInfoType.getField("isVisible").getBoolean(row)) return null
+        val row = OwnedTaskHandoff.source(rows,
+            focused = { rootTaskInfoType.getField("isFocused").getBoolean(it) },
+            visible = { rootTaskInfoType.getField("isVisible").getBoolean(it) }) { candidate ->
+            // A visible leaf alone is not evidence of being on top. Cross-check this display's
+            // running task before using the no-focus fallback.
+            val top = foregroundTask() ?: return@source false
+            top.taskId == rootTaskInfoType.getField("taskId").getInt(candidate) &&
+                top.topActivity == rootTaskInfoType.getField("topActivity").get(candidate) &&
+                top.javaClass.getField("token").get(top) == rootTaskInfoType.getField("token").get(candidate)
+        } ?: return null
+        if (rootTaskInfoType.getField("displayId").getInt(row) != id) return null
         val task = rootTaskInfoType.getField("taskId").getInt(row)
         val user = rootTaskInfoType.getField("userId").getInt(row)
         val pkg = (rootTaskInfoType.getField("topActivity").get(row) as? ComponentName)?.packageName
@@ -793,6 +817,8 @@ class PrivilegedDisplayCore internal constructor(
         if (initial) response?.putBoolean(Proto.INITIAL_COUNTER_MATCHED, tree.complete && evidence.counterMatched)
         else if (tree.complete) response?.putBoolean(Proto.COUNTER_MATCHED, evidence.counterMatched)
         if (!tree.complete) throw Fault("targetUnavailable")
+        // During entry Android may still report translated bounds for the correct window.
+        if (initial && evidence.targetMatched && button != null && !usable) throw Fault("targetUnavailable")
         if (!matched) throw Fault("targetChanged")
         if (!evidence.counterMatched) throw Fault("targetReadbackMismatch")
         return TargetSnapshot(run, checkNotNull(tree.targetWindowId), tree.elements.indexOf(button) + 1, checkNotNull(button))
@@ -881,13 +907,20 @@ class PrivilegedDisplayCore internal constructor(
     }
 
     private fun createDisplay(request: Bundle, purpose: BackgroundDisplayPurpose, actionDeadline: ActionDeadline? = null) {
-        val shortSide = request.getInt(Proto.SHORT_SIDE, 720).coerceIn(360, 1080)
-        val aspectW = request.getInt(Proto.ASPECT_W, 9).coerceAtLeast(1)
-        val aspectH = request.getInt(Proto.ASPECT_H, 20).coerceAtLeast(1)
         val preset = requestedViewport(request)
-        val size = if (preset == null) BackgroundPolicy.displaySize(shortSide, aspectW, aspectH)
-            else intArrayOf(preset.width, preset.height)
-        val w = size[0]; val h = size[1]
+        val (w, h, dpi) = if (preset == null) {
+            val shortSide = request.getInt(Proto.SHORT_SIDE, 720).coerceIn(360, 1080)
+            val aspectW = request.getInt(Proto.ASPECT_W, 9).coerceAtLeast(1)
+            val aspectH = request.getInt(Proto.ASPECT_H, 20).coerceAtLeast(1)
+            val size = BackgroundPolicy.displaySize(shortSide, aspectW, aspectH)
+            BackgroundPolicy.ViewportMetrics(size[0], size[1], 320)
+        } else preset.metrics {
+            val main = displays.getDisplay(Display.DEFAULT_DISPLAY) ?: return@metrics null
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            main.getRealMetrics(metrics)
+            BackgroundPolicy.ViewportMetrics(metrics.widthPixels, metrics.heightPixels, metrics.densityDpi)
+        } ?: throw Fault("displayUnsupported")
         if (reader != null || pendingReader != null || readerAllocationUncertain) throw Fault("releasePending")
         // A throwing newInstance returns no reader: nothing is left to close.
         actionDeadline?.check()
@@ -904,11 +937,14 @@ class PrivilegedDisplayCore internal constructor(
             actionDeadline?.check()
             displayCreationAttempted = true
             probeDisplay = purpose == BackgroundDisplayPurpose.INPUT_PROBE
-            val vd = displays.createVirtualDisplay("dsh-background", w, h, 320, ir.surface,
+            val vd = displays.createVirtualDisplay("dsh-background", w, h, dpi, ir.surface,
                 flags)
             display = vd; reader = ir; pendingReader = null
             releasingDisplayId = vd.display.displayId
             if (vd.display.displayId <= Display.DEFAULT_DISPLAY) throw Fault("displayUnsupported")
+            if (!purpose.hasFocusIsolation(vd.display.flags) { name ->
+                    Display::class.java.getDeclaredField("FLAG_$name").getInt(null)
+                }) throw Fault("displayUnsupported")
             width = w; height = h
             // Keep the virtual display's keyboard off the main screen: IME policy HIDE.
             runCatching { setImePolicyHide(vd.display.displayId) }
@@ -919,7 +955,8 @@ class PrivilegedDisplayCore internal constructor(
                 display = null; reader = null; pendingReader = null
                 releasingDisplayId = null; displayCreationAttempted = false
             }
-            if (e is Fault || e is ActionDeadline.Reached) throw e else throw Fault("displayUnsupported")
+            if (e is Fault || e is ActionDeadline.Reached || e is SecurityException) throw e
+            throw Fault("displayUnsupported")
         }
     }
 
@@ -927,7 +964,7 @@ class PrivilegedDisplayCore internal constructor(
 
     private fun resolveLaunch(pkg: String, expected: PhoneAppIdentity?): OpenTarget {
         val pm = privileged.packageManager
-        val intent = runCatching { pm.getLaunchIntentForPackage(pkg) }.getOrNull()
+        val intent = runCatching { SystemAppLaunches.intent(pm, pkg) }.getOrNull()
         if (intent == null && display == null) throw Fault("notLaunchable")
         val activity = intent?.let { runCatching { pm.resolveActivity(it, 0)?.activityInfo }.getOrNull() }
         if (activity != null && activity.packageName != pkg) throw Fault("targetIdentityChanged")
@@ -1668,7 +1705,11 @@ class PrivilegedDisplayCore internal constructor(
             if (!lock.tryLock()) return previewReply(request, busy = true)
         } else lock.lock()
         val reply = try {
-            if (enabled && !trees.isIdle()) throw Fault("treeCleanupPending")
+            if (enabled) when (trees.preview()) {
+                TreeTransactions.Preview.BUSY -> return previewReply(request, busy = true)
+                TreeTransactions.Preview.CLEANUP_PENDING -> throw Fault("treeCleanupPending")
+                TreeTransactions.Preview.IDLE -> Unit
+            }
             if (selfCheckOwner || targetSequence != null) throw Fault("identityChanged")
             val requestedOwner = request.getString(Proto.OWNER)
             if (requestedOwner.isNullOrEmpty() || requestedOwner != owner) throw Fault("identityChanged")
@@ -1677,7 +1718,9 @@ class PrivilegedDisplayCore internal constructor(
             else {
                 preview.configure(true)
                 if (isKeyguardLocked()) preview.protect()
-                else if (pendingReader == null && !readerAllocationUncertain) preview.begin(SystemClock.uptimeMillis())?.let { ticket ->
+                else if (pendingReader == null && !readerAllocationUncertain) preview.begin(
+                    SystemClock.uptimeMillis(), request.getBoolean(Proto.PREVIEW_HD),
+                )?.let { ticket ->
                     val worker = previewWorker.acquire()
                     if (worker == null) {
                         preview.finish(ticket)
@@ -1703,6 +1746,7 @@ class PrivilegedDisplayCore internal constructor(
             putString(Proto.PREVIEW_STATE, if (busy) "busy" else value.state)
             putLong(Proto.PREVIEW_GENERATION, value.generation)
             putLong(Proto.PREVIEW_SEQUENCE, value.sequence)
+            putLong(Proto.PREVIEW_POLL_MS, value.pollIntervalMs)
             if (!busy) {
                 value.reason?.let { putString(Proto.PREVIEW_REASON, it) }
                 val frame = value.frame
@@ -1744,14 +1788,7 @@ class PrivilegedDisplayCore internal constructor(
                 if (image != null) try {
                     val plane = image.planes.singleOrNull() ?: throw Fault("screenshotFailed")
                     if (plane.pixelStride != 4 || plane.rowStride < width * 4) throw Fault("screenshotFailed")
-                    val pixels = ByteBuffer.allocate(width * height * 4)
-                    val source = plane.buffer.duplicate()
-                    for (row in 0 until height) {
-                        val start = row * plane.rowStride
-                        source.limit(start + width * 4); source.position(start)
-                        pixels.put(source)
-                    }
-                    pixels.flip()
+                    val pixels = previewRgba(plane.buffer, plane.rowStride, width, height)
                     bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                     bitmap!!.copyPixelsFromBuffer(pixels)
                 } finally { image.close() }
@@ -1765,21 +1802,26 @@ class PrivilegedDisplayCore internal constructor(
             preview.consumed(ticket)
             val source = bitmap!!
             if (isMostlyBlack(source)) { preview.unavailable(ticket, "blackFrame"); return }
-            val scale = minOf(1f, 360f / minOf(source.width, source.height),
-                800f / maxOf(source.width, source.height))
-            val w = (source.width * scale).toInt().coerceAtLeast(1)
-            val h = (source.height * scale).toInt().coerceAtLeast(1)
+            val standard = PreviewSize.fit(source.width, source.height)
+            val sampled = if (ticket.hd) PreviewSize.fit(source.width, source.height, hd = true) else standard
+            val (w, h) = sampled
             val small = Bitmap.createScaledBitmap(source, w, h, true).also { thumbnail = it }
             val pixels = IntArray(w * h)
             small.getPixels(pixels, 0, w, 0, 0, w, h)
             if (!preview.changed(ticket, pixels, w, h)) return
-            val output = ByteArrayOutputStream()
-            if (!small.compress(Bitmap.CompressFormat.JPEG, 65, output)) throw Fault("screenshotFailed")
-            val bytes = output.toByteArray()
-            if (bytes.size > BackgroundPreviewState.MAX_BYTES) {
+            val frame = previewFrame(sampled, standard, pixels) { size ->
+                val target = if (size == sampled) small else {
+                    if (small !== source) small.recycle()
+                    Bitmap.createScaledBitmap(source, size.width, size.height, true).also { thumbnail = it }
+                }
+                previewJpeg(hd = size != standard) { quality, output ->
+                    if (!target.compress(Bitmap.CompressFormat.JPEG, quality, output)) throw Fault("screenshotFailed")
+                }
+            }
+            if (frame == null) {
                 preview.unavailable(ticket, "frameTooLarge"); return
             }
-            preview.publish(ticket, BackgroundPreviewState.Frame(w, h, pixels, bytes), SystemClock.uptimeMillis())
+            preview.publish(ticket, frame, SystemClock.uptimeMillis())
         } catch (_: Exception) {
             preview.unavailable(ticket, "captureFailed")
         } finally {
@@ -2047,6 +2089,7 @@ class PrivilegedDisplayCore internal constructor(
         val states = ArrayList<String>()
         // l10n:keep privileged screen protocol
         if (node.isFocused) states.add("已聚焦")
+        if (!password && !secret && node.hasInputError()) states.add(ScreenFormat.INVALID_FIELD)
         // l10n:keep privileged screen protocol
         if (node.isSelected) states.add("已选")
         // l10n:keep privileged screen protocol

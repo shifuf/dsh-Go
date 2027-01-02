@@ -1,21 +1,14 @@
-# Builds the APKs a release ships: the signed arm64 package, plus the debug one
-# the beta channel hands out. Neither needs a GitHub-hosted runner, so this runs
-# on the self-hosted one and never queues behind the free tier.
-#
-# The two keystores come from repository secrets and are written under
-# RUNNER_TEMP, which the runner deletes; a job that ends early still leaves
-# nothing behind because the last step removes them first.
+# Builds and publishes release APKs entirely on GitHub-hosted runners.
 name: Release APK
 
-# Release publishing runs through `services/share-worker/scripts/publish-release.sh`
-# so GitHub Release, R2 and dl.chimneys.ai all serve the exact same signed APK
-# and SHA256SUMS. Keep this workflow manual (`workflow_dispatch`) so publishing
-# a release does not rebuild and `--clobber` its APK with a different versionCode.
+# The manual workflow builds the APK and can attach it to a GitHub Release.
+# The multi-route download page and R2 publication remain in
+# `services/share-worker/scripts/publish-release.sh`.
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version name, without a leading v (1.2.0, 1.3.0-beta.1)
+        description: Version name, without a leading v (1.2.0, 2.3.3.1, 1.3.0-beta.1)
         required: true
         type: string
       upload_release:
@@ -28,6 +21,11 @@ on:
         required: false
         default: false
         type: boolean
+      artifact_run_id:
+        description: Reuse the APK artifact from a completed Release APK run instead of rebuilding
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -38,23 +36,161 @@ concurrency:
 
 env:
   TZ: Asia/Shanghai
-  # Self-hosted Linux runners share one host and clean checkouts between jobs:
-  # disable Gradle VFS watching (avoids "Already watching path" daemon crashes),
-  # skip the background daemon, and bound workers so parallel CI does not OOM.
+  FLUTTER_VERSION: 3.47.7
+  GRADLE_VERSION: 9.3.1
+  ANDROID_NDK_VERSION: 28.2.13676358
+  COMPANION_SOURCE_TAG: v2.3.3-fork.3
   GRADLE_OPTS: -Xmx2560m -XX:MaxMetaspaceSize=768m -XX:ReservedCodeCacheSize=256m -Dorg.gradle.daemon=false -Dorg.gradle.vfs.watch=false -Dorg.gradle.workers.max=2
 
 jobs:
-  apk:
-    name: Build the release and debug APKs
-    # The only runner carrying this label, so a release does not wait behind
-    # the CI queue on the other two. It still takes CI jobs when idle.
-    runs-on: [self-hosted, dsh-go-release]
+  runtime:
+    if: ${{ inputs.artifact_run_id == '' }}
+    name: Build the Linux arm64 runtime
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+
+      - name: Restore the runtime download cache
+        id: runtime-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: runtime/.cache
+          key: runtime-${{ runner.os }}-${{ hashFiles('runtime/build-runtime.sh', 'runtime/locks/**') }}
+          restore-keys: |
+            runtime-${{ runner.os }}-
+
+      - name: Build the arm64 runtime
+        run: runtime/build-runtime.sh arm64-v8a
+
+      - name: Check the runtime bundle
+        run: python3 -I tooling/check_runtime_bundle.py arm64
+
+      - name: Save the runtime download cache
+        if: steps.runtime-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: runtime/.cache
+          key: ${{ steps.runtime-cache.outputs.cache-primary-key }}
+
+      - name: Provide the non-rootfs runtime files to the APK runner
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-runtime-arm64-base
+          path: |
+            runtime/out/arm64-v8a
+            !runtime/out/arm64-v8a/debug/**
+            !runtime/out/arm64-v8a/assets/runtime/rootfs-arm64-v8a.tar.xz
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Split the arm64 rootfs for runner transfer
+        run: |
+          set -euo pipefail
+          rootfs=runtime/out/arm64-v8a/assets/runtime/rootfs-arm64-v8a.tar.xz
+          parts=runtime/out/release-rootfs-parts
+          mkdir -p "$parts"
+          size=$(stat -c %s "$rootfs")
+          split -n 4 -d -a 2 "$rootfs" "$parts/rootfs-arm64-v8a.tar.xz.part"
+          cat "$parts"/rootfs-arm64-v8a.tar.xz.part[0-3][0-9] > "$parts/reassembled-rootfs-arm64-v8a.tar.xz"
+          cmp "$rootfs" "$parts/reassembled-rootfs-arm64-v8a.tar.xz"
+          rm "$parts/reassembled-rootfs-arm64-v8a.tar.xz"
+          rootfs_parts=("$parts"/rootfs-arm64-v8a.tar.xz.part*)
+          [ "${#rootfs_parts[@]}" -eq 4 ]
+          actual_size=0
+          for part in "${rootfs_parts[@]}"; do
+            test -s "$part"
+            actual_size=$((actual_size + $(wc -c < "$part")))
+            echo "Prepared ${part##*/} ($(wc -c < "$part") bytes)"
+          done
+          [ "$actual_size" -eq "$size" ]
+
+      - name: Provide rootfs part 00 to the APK runner
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-runtime-arm64-rootfs-00
+          path: runtime/out/release-rootfs-parts/rootfs-arm64-v8a.tar.xz.part00
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Provide rootfs part 01 to the APK runner
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-runtime-arm64-rootfs-01
+          path: runtime/out/release-rootfs-parts/rootfs-arm64-v8a.tar.xz.part01
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Provide rootfs part 02 to the APK runner
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-runtime-arm64-rootfs-02
+          path: runtime/out/release-rootfs-parts/rootfs-arm64-v8a.tar.xz.part02
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Provide rootfs part 03 to the APK runner
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-runtime-arm64-rootfs-03
+          path: runtime/out/release-rootfs-parts/rootfs-arm64-v8a.tar.xz.part03
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  apk:
+    if: ${{ inputs.artifact_run_id == '' }}
+    name: Build the release and debug APKs
+    needs: runtime
+    runs-on: ubuntu-24.04
+    env:
+      DSH_MAVEN_MIRRORS: 0
+      DSH_TEST_FONT_DIR: /usr/share/fonts/opentype/noto
+      NOTO_CJK_VERSION: 1:20230817+repack1-3
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: ${{ env.GRADLE_VERSION }}
+
+      - name: Configure Android, Flutter, and native build tools
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ANDROID_NDK_VERSION"
+          ndk="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
+          test -f "$ndk/source.properties"
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_ROOT" > app/android/local.properties
+
+      - name: Resolve Flutter plugins
+        working-directory: app
+        run: flutter pub get --enforce-lockfile
 
       - name: Read the version name
         id: version
@@ -63,21 +199,48 @@ jobs:
         run: |
           name="${FROM_INPUT#v}"
           [ -n "$name" ] || { echo 'No version name' >&2; exit 1; }
+          [[ "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.-]+)?$ ]] || { echo "Invalid version name: $name" >&2; exit 1; }
           echo "name=$name" >> "$GITHUB_OUTPUT"
 
-      # The licensed pack is 4.5 MB, past the 48 KB secret limit, so it lives
-      # on the runner (DSH_COMPANION_PACK points elsewhere if needed). Fail here
-      # with the path rather than halfway through the build.
-      - name: Find the companion pack
+      # Reuse this fork's credited pack from its published APK.
+      - name: Restore the companion pack from the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          pack="${DSH_COMPANION_PACK:-$HOME/keys/dsh-go/companion-pack-whale-girl.zip}"
-          if [ ! -f "$pack" ]; then
-            echo "No companion pack at $pack on this runner." >&2
-            echo "Release builds embed it; --no-companion is not what a release ships." >&2
-            exit 1
-          fi
-          echo "Companion pack: $pack"
+          source="$RUNNER_TEMP/companion-source"
+          apk="dsh-go-${COMPANION_SOURCE_TAG#v}-arm64.apk"
+          gh release download "$COMPANION_SOURCE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$apk" --pattern SHA256SUMS --dir "$source"
+          (cd "$source" && sha256sum -c SHA256SUMS)
+          python3 - "$source/$apk" "$RUNNER_TEMP/companion-pack.zip" <<'PY'
+          import sys
+          import zipfile
+          from pathlib import Path
+
+          with zipfile.ZipFile(sys.argv[1]) as apk:
+              Path(sys.argv[2]).write_bytes(apk.read('assets/flutter_assets/assets/companion/whale-girl.zip'))
+          PY
+          python3 -I tooling/companion_pack.py place "$RUNNER_TEMP/companion-pack.zip"
+          rm -rf "$source" "$RUNNER_TEMP/companion-pack.zip"
+
+      - name: Install the pinned CJK test fonts
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          apt-get download fonts-noto-cjk="$NOTO_CJK_VERSION" fonts-noto-cjk-extra="$NOTO_CJK_VERSION"
+          for deb in fonts-noto-cjk*.deb; do dpkg-deb -x "$deb" unpacked; done
+          sudo install -Dm644 -t "$DSH_TEST_FONT_DIR" unpacked/usr/share/fonts/opentype/noto/NotoSansCJK-{Regular,Bold,Light}.ttc
+
+      - name: Run Android and release metadata tests
+        working-directory: app
+        run: |
+          cd android
+          gradle --stacktrace :app:testArm64DebugUnitTest -x :app:compileFlutterBuildArm64Debug
+          cd ..
+          flutter test test/update/version_test.dart --no-pub
+          PYTHONPATH=..:../tooling python3 -m unittest test_release_assets.ReleaseBuildTest test_release_runtime_artifacts.ReleaseRuntimeArtifactTest
 
       # The keystore lives only for this job. RUNNER_TEMP is per-job and the
       # runner wipes it; the cleanup step removes the file earlier anyway.
@@ -93,52 +256,81 @@ jobs:
           : "${STORE_PASSWORD:?missing ANDROID_KEYSTORE_PASSWORD}"
           : "${KEY_ALIAS:?missing ANDROID_KEY_ALIAS}"
           : "${KEY_PASSWORD:?missing ANDROID_KEY_PASSWORD}"
-          store="$RUNNER_TEMP/release.jks"
           umask 077
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$store"
-          cat > app/android/key.properties <<EOF
-          storeFile=$store
-          storePassword=$STORE_PASSWORD
-          keyAlias=$KEY_ALIAS
-          keyPassword=$KEY_PASSWORD
-          EOF
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          export DSH_RELEASE_STORE_FILE="$RUNNER_TEMP/release.jks"
+          export DSH_RELEASE_STORE_PASSWORD="$STORE_PASSWORD"
+          export DSH_RELEASE_KEY_ALIAS="$KEY_ALIAS"
+          export DSH_RELEASE_KEY_PASSWORD="$KEY_PASSWORD"
+          python3 -I tooling/write_java_properties.py app/android/key.properties
           umask 022
           echo "Signed with key alias $KEY_ALIAS"
 
-      # build-apk.sh packs the patched engine, so it has to exist first. On the
-      # local runner keep runtime/.cache on host disk instead of uploading 100 MB
-      # over a slow link to GitHub's cache service.
-      - name: Use local runtime download cache on the self-hosted runner
-        if: ${{ startsWith(runner.name, 'dshgo-arch') }}
+      - name: Verify the release signing key
+        env:
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          keep="$HOME/.cache/dsh-ci/$RUNNER_NAME/runtime-downloads"
-          mkdir -p "$keep"
-          rm -rf runtime/.cache
-          ln -s "$keep" runtime/.cache
+          set -euo pipefail
+          : "${STORE_PASSWORD:?missing ANDROID_KEYSTORE_PASSWORD}"
+          : "${KEY_ALIAS:?missing ANDROID_KEY_ALIAS}"
+          : "${KEY_PASSWORD:?missing ANDROID_KEY_PASSWORD}"
+          store="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$RUNNER_TEMP/release-key-check.csr"' EXIT
+          keytool -list -keystore "$store" -storepass:env STORE_PASSWORD >/dev/null 2>&1 || {
+            echo 'Release keystore verification failed before APK compilation.' >&2
+            exit 1
+          }
+          keytool -certreq -alias "$KEY_ALIAS" -keystore "$store" \
+            -storepass:env STORE_PASSWORD -keypass:env KEY_PASSWORD \
+            -file "$RUNNER_TEMP/release-key-check.csr" >/dev/null 2>&1 || {
+            echo 'Release private-key verification failed before APK compilation.' >&2
+            exit 1
+          }
+          rm -f "$RUNNER_TEMP/release-key-check.csr"
+          java tooling/VerifyAndroidSigning.java app/android/key.properties
 
-      - name: Restore the runtime download cache
-        id: runtime-cache
-        if: ${{ !startsWith(runner.name, 'dshgo-arch') }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Download the non-rootfs runtime files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: runtime/.cache
-          key: runtime-downloads-v1-${{ hashFiles('runtime/build-runtime.sh', 'runtime/locks/**') }}
-          restore-keys: runtime-downloads-v1-
+          name: release-runtime-arm64-base
+          path: runtime/out/arm64-v8a
 
-      - name: Build the arm64 runtime
-        run: bash runtime/build-runtime.sh arm64-v8a
-
-      - name: Save the runtime download cache
-        if: ${{ always() && !startsWith(runner.name, 'dshgo-arch') }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Download the arm64 rootfs parts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: runtime/.cache
-          key: ${{ steps.runtime-cache.outputs.cache-primary-key }}
+          pattern: release-runtime-arm64-rootfs-*
+          merge-multiple: true
+          path: runtime/out/release-rootfs-parts
+
+      - name: Reassemble the arm64 rootfs
+        run: |
+          set -euo pipefail
+          parts=runtime/out/release-rootfs-parts
+          rootfs=runtime/out/arm64-v8a/assets/runtime/rootfs-arm64-v8a.tar.xz
+          cat "$parts"/rootfs-arm64-v8a.tar.xz.part[0-3][0-9] > "$rootfs"
+          rm -rf "$parts"
 
       - name: Build the signed arm64 APK
         env:
           VERSION_NAME: ${{ steps.version.outputs.name }}
         run: tooling/build-apk.sh --keep-daemon --build-name "$VERSION_NAME"
+
+      - name: Prepare the release manifest
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          set -euo pipefail
+          awk -v version="$VERSION_NAME" '
+            $0 ~ /^## / && found { exit }
+            index($0, "## " version " ") == 1 { found = 1 }
+            found { print }
+          ' docs/changelog.md > release-notes.md
+          grep -q '^### 中文$' release-notes.md
+          grep -q '^### English$' release-notes.md
+          test -s release-notes.md
+          python3 tooling/release_assets.py --version "$VERSION_NAME" --notes release-notes.md --out release-dist --delta-from 0
 
       # Android generates a fresh debug key when none exists, and a beta build
       # signed with that one would not install over an earlier beta build. Use
@@ -182,13 +374,15 @@ jobs:
             debug_apk="dsh-go-$VERSION_NAME-arm64-debug.apk"
             mv "$out/app-arm64-debug.apk" "$out/$debug_apk"
           fi
-          (cd "$out" && sha256sum "$release_apk" ${debug_apk:+"$debug_apk"} > SHA256SUMS)
+          cp release-dist/update.json "$out/update.json"
+          cp release-dist/SHA256SUMS "$out/SHA256SUMS"
           {
             echo "release=$release_apk"
             echo "debug=$debug_apk"
             echo "out=$out"
           } >> "$GITHUB_OUTPUT"
           cat "$out/SHA256SUMS"
+          cp release-notes.md "$out/release-notes.md"
 
       - name: Remove the signing key
         if: always()
@@ -201,21 +395,83 @@ jobs:
           path: |
             ${{ steps.assets.outputs.out }}/dsh-go-*.apk
             ${{ steps.assets.outputs.out }}/SHA256SUMS
+            ${{ steps.assets.outputs.out }}/update.json
+            ${{ steps.assets.outputs.out }}/release-notes.md
           retention-days: 14
 
-      - name: Attach them to the release
-        if: inputs.upload_release
+  publish:
+    name: Publish the GitHub-built APK artifact
+    if: ${{ always() && !cancelled() && inputs.upload_release && (inputs.artifact_run_id != '' || needs.apk.result == 'success') }}
+    needs: [runtime, apk]
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Read the normalized version name
+        id: version
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION_NAME: ${{ steps.version.outputs.name }}
-          OUT: ${{ steps.assets.outputs.out }}
-          RELEASE_APK: ${{ steps.assets.outputs.release }}
-          DEBUG_APK: ${{ steps.assets.outputs.debug }}
+          FROM_INPUT: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          assets=("$OUT/$RELEASE_APK")
-          [ -n "$DEBUG_APK" ] && assets+=("$OUT/$DEBUG_APK")
-          assets+=("$OUT/SHA256SUMS")
-          gh release upload "v$VERSION_NAME" \
-            "${assets[@]}" \
-            --clobber --repo "$GITHUB_REPOSITORY"
+          name="${FROM_INPUT#v}"
+          [[ "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.-]+)?$ ]] || { echo "Invalid version name: $name" >&2; exit 1; }
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - name: Download the APK artifact built by GitHub Actions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apk-${{ steps.version.outputs.name }}
+          run-id: ${{ inputs.artifact_run_id || github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: release-artifact
+
+      - name: Verify the APK against its release checksum
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          set -euo pipefail
+          apk="release-artifact/dsh-go-$VERSION_NAME-arm64.apk"
+          test -s "$apk"
+          (cd release-artifact && sha256sum -c SHA256SUMS)
+
+      - name: Resolve the APK source commit
+        id: source
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT_RUN_ID: ${{ inputs.artifact_run_id || github.run_id }}
+        run: |
+          set -euo pipefail
+          source_sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ARTIFACT_RUN_ID" --jq '.head_sha')"
+          echo "sha=$source_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Create a draft GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.DSH_RELEASE_GITHUB_TOKEN }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          SOURCE_COMMIT: ${{ steps.source.outputs.sha }}
+          APK_DIR: release-artifact
+        run: |
+          set -euo pipefail
+          if gh release view "v$VERSION_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v$VERSION_NAME already exists" >&2
+            exit 1
+          fi
+          gh release create "v$VERSION_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$SOURCE_COMMIT" \
+            --title "DSH Go $VERSION_NAME" \
+            --notes-file "$APK_DIR/release-notes.md" \
+            --draft
+
+      - name: Upload the APK and release metadata
+        env:
+          GH_TOKEN: ${{ secrets.DSH_RELEASE_GITHUB_TOKEN }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          APK_DIR: release-artifact
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          assets=("$APK_DIR"/dsh-go-"$VERSION_NAME"-arm64*.apk)
+          assets+=("$APK_DIR/SHA256SUMS" "$APK_DIR/update.json")
+          gh release upload "v$VERSION_NAME" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit "v$VERSION_NAME" --repo "$GITHUB_REPOSITORY" --notes-file "$APK_DIR/release-notes.md" --draft=false

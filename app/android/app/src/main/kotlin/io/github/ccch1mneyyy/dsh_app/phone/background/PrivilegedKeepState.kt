@@ -1,13 +1,15 @@
 package io.github.ccch1mneyyy.dsh_app.phone.background
 
 /** Explicit per-mode consent, separate from a live channel. No Android or process operations. */
-internal class PrivilegedKeepState(savedMode: String, phoneEnabled: Boolean, supported: Boolean) {
+internal class PrivilegedKeepState(savedMode: String, phoneEnabled: Boolean, supported: Boolean,
+                                  selectedMode: String = "off") {
     data class Ticket(val generation: Long, val mode: String)
     private data class Selection(val generation: Long, val mode: String, val kept: String, val saved: Boolean) {
         val active: Boolean get() = saved && kept != "off" && kept == mode
     }
     private val restored = savedMode.takeIf { it in MODES && phoneEnabled && supported } ?: "off"
-    @Volatile private var selection = Selection(0, restored, restored, true)
+    private val initial = if (restored != "off") restored else selectedMode.takeIf { supported && it in MODES } ?: "off"
+    @Volatile private var selection = Selection(0, initial, restored, true)
     private var pending: Ticket? = null
     private var nextCheck = 0L
     private var wirelessAttempted = false

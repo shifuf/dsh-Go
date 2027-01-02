@@ -1,3 +1,15 @@
 # Nested patches are applied to upstream sources byte for byte; never convert their line endings.
 tooling/ios/phone-self-runner/*.patch -text
 runtime/tawcroot/*.diff -text
+runtime/patches/**/*.diff -text
+runtime/build-runtime.sh text eol=lf
+tooling/*.sh text eol=lf
+.github/workflows/*.yml text eol=lf
+runtime/lib/agent-backends.patch -text
+*.arb text eol=lf
+*.dart text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.mjs text eol=lf
+*.kt text eol=lf
+*.test.ts text eol=lf

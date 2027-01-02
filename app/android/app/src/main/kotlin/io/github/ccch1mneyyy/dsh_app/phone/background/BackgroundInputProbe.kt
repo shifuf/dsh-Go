@@ -87,14 +87,14 @@ internal class BackgroundInputProbe(private val context: Context, private val di
             }
             val options = ActivityOptions.makeBasic().apply { launchDisplayId = display.displayId }
             // Binder endpoints stay in Android's Intent delivery, never in Bundles.marshal's byte stream.
-            val pending = PendingIntent.getActivity(context.createDisplayContext(display), display.displayId,
-                intent, PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE)
+            // ONE_SHOT is consumed on send. A root service cannot cancel the system context's sender.
             try {
+                val pending = PendingIntent.getActivity(context.createDisplayContext(display), display.displayId,
+                    intent, PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE)
                 session.starting()
                 pending.send(context, 0, null, null, null, null, options.toBundle())
             } catch (e: PendingIntent.CanceledException) { session.rejected(); probe.fail(e) }
             catch (e: SecurityException) { session.rejected(); probe.fail(e) }
-            finally { pending.cancel() }
             probe.verify(now = SystemClock::uptimeMillis, send = { target, time ->
                 if (session.isSealed || !display.isValid) throw probe.failure("inputWindowNotReady")
                 send(target, time)

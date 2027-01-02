@@ -510,6 +510,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
                 result.success(if (removed) mapOf("kind" to "discarded") else replayRejected("stale"))
             }
             "setBackgroundPreview" -> result.success(control.preview.setEnabled(call.argument<Boolean>("enabled") == true))
+            "setBackgroundPreviewHd" -> result.success(control.preview.setHd(call.argument<Boolean>("hd") == true))
             "setBackgroundKeep" -> {
                 val selected = call.argument<String>("mode").orEmpty()
                 val enabled = call.argument<Boolean>("enabled") == true
@@ -542,11 +543,31 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
                     async(result) { control.background.preparePhoneEnable() && control.setEnabled(true) }
                 } else {
                     dispatchPhoneDisable(controlIo, io, { control.setEnabled(false) }, {
-                        control.background.setBackgroundMode("off")["ok"] == true
+                        control.background.setBackgroundMode("off", disablingPhone = true)["ok"] == true
                     }) { complete(result, it) }
                 }
             }
+            "setAccessibilityPaused" -> {
+                val paused = call.argument<Boolean>("paused")
+                async(result, shortControl = true) { paused != null && control.setAccessibilityPaused(paused) }
+            }
             "openAccessibilitySettings" -> result.success(startActivity(control.accessibilitySettingsIntent()))
+            "setShellMode" -> {
+                val mode = ShellMode.of(call.argument<String>("mode"))
+                control.setShellMode(mode)
+                result.success(true)
+            }
+            "setAllowedCommands" -> {
+                val list = call.argument<List<String>>("commands").orEmpty()
+                    .filter { name -> ShellCommands.CATALOG.any { it["name"] == name } }
+                    .toSet()
+                control.setAllowedCommands(list)
+                result.success(true)
+            }
+            "setSdcardAllowed" -> {
+                control.setSdcardAllowed(call.argument<Boolean>("on") ?: false)
+                result.success(true)
+            }
             "openAppDetails" -> result.success(startActivity(control.appDetailsIntent()))
             "testScreen" -> async(result) { control.testScreen() }
             "setBackgroundMode" -> {
@@ -558,7 +579,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
                     controlIo.execute { control.background.saveKeep(cleared) }
                 }
                 if (mode != "root") control.background.cancelRootSelection()
-                async(result) { if (live()) control.background.setBackgroundMode(mode, live) else cancelledSelection() }
+                async(result) { if (live()) control.background.setBackgroundMode(mode, mayStart = live) else cancelledSelection() }
             }
             "requestShizukuPermission" -> {
                 val live = stillWanted(privilegedActions.snapshot())
@@ -661,7 +682,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
             "startPhoneSelfCheck" -> {
                 val host = activity?.activity
                 if (host == null || !AppVisibility.isResumed(host))
-                    control.selfCheck.refused(PhoneSelfCheckReport.Reason.UNAVAILABLE)
+                    control.selfCheck.refused(PhoneSelfCheckReport.Reason.FOREGROUND_REQUIRED)
                 else control.selfCheck.start(owner, live,
                     PhoneSelfCheckReport.Profile.parse(args?.get("profile")) ?: PhoneSelfCheckReport.Profile.PROBE_B,
                     { activity?.activity?.takeIf { live() && AppVisibility.isResumed(it) } })
@@ -833,7 +854,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
                 PhoneTaskReturn(
                     current = { attached && promptOwner === pluginOwner && waitingOwner != null && taskId != null && control.taskOwnerCurrent(taskId, waitingOwner) },
                     visible = control.prompts::appResumed,
-                    launch = { control.reopen(returnSession, host) },
+                    launch = { control.reopen(returnSession, host, phoneReturn = true) },
                     notify = { taskId != null && control.notificationGate.notifyFinished(taskId, returnSession, host) },
                     schedule = { delay, block -> main.postDelayed(block, delay) },
                     clock = SystemClock::elapsedRealtime,
