@@ -73,6 +73,11 @@ ThemeData withTestFonts(ThemeData theme) {
   }
 
   return theme.copyWith(
+    // Windows flutter_tester cannot run InkSparkle's Vulkan shader, even
+    // when a test simulates Android. Keep the press animation with InkRipple.
+    splashFactory: Platform.isWindows && theme.splashFactory == InkSparkle.splashFactory
+        ? InkRipple.splashFactory
+        : theme.splashFactory,
     filledButtonTheme: FilledButtonThemeData(style: button(theme.filledButtonTheme.style)),
     outlinedButtonTheme: OutlinedButtonThemeData(style: button(theme.outlinedButtonTheme.style)),
     textButtonTheme: TextButtonThemeData(style: button(theme.textButtonTheme.style)),
