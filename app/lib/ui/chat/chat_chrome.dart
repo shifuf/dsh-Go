@@ -8,6 +8,7 @@
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,6 +20,7 @@ import '../common/ui_trace.dart';
 import '../pets/pet_perch.dart';
 import '../shell/adaptive/adaptive_layout.dart' show WindowClass;
 import '../theme/theme.dart';
+import 'chat_column.dart';
 import 'chat_header.dart';
 
 /// Viewport size breakpoints for chat screens: isolates [ChatScreen] and
@@ -44,6 +46,33 @@ class ChatViewport extends InheritedWidget {
       oldWidget.narrow != narrow || oldWidget.composerOpens != composerOpens;
 }
 
+/// Scaffold consumes the IME inset when it resizes the body. Keep its logical
+/// height available to the editor without rebuilding both chat pages per tick.
+class ChatScaffold extends StatelessWidget {
+  const ChatScaffold({super.key, required this.body});
+
+  final Widget body;
+
+  static double keyboardInsetOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_ChatKeyboard>()?.bottom ?? MediaQuery.viewInsetsOf(context).bottom;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: Colors.transparent,
+    resizeToAvoidBottomInset: true,
+    body: _ChatKeyboard(bottom: MediaQuery.viewInsetsOf(context).bottom, child: body),
+  );
+}
+
+class _ChatKeyboard extends InheritedWidget {
+  const _ChatKeyboard({required this.bottom, required super.child});
+
+  final double bottom;
+
+  @override
+  bool updateShouldNotify(_ChatKeyboard oldWidget) => oldWidget.bottom != bottom;
+}
+
 /// 聊天页的整页框架:消息列表铺满整页,玻璃顶栏、斜杠面板和浮动输入条叠在上面;
 /// 输入条后面的底色遮罩和渐进模糊让滚到它下面的内容淡掉。DSH 自己的对话和外部
 /// agent 的对话都用它,所以两边的玻璃、留白和动效是同一套。
@@ -58,10 +87,12 @@ class ChatChrome extends StatelessWidget {
     required this.veiled,
     required this.aside,
     required this.body,
+    this.composerFocus,
     this.pluginOverlay = const SizedBox.shrink(),
     required this.header,
     required this.palette,
     required this.composer,
+    this.followWindow = false,
   });
 
   /// The list's edges: what the veil, its blur and the header's fade follow.
@@ -77,6 +108,7 @@ class ChatChrome extends StatelessWidget {
   final bool aside;
 
   final Widget body;
+  final FocusNode? composerFocus;
 
   /// Web content between the header and the composer (plugins' seats).
   final Widget pluginOverlay;
@@ -92,11 +124,13 @@ class ChatChrome extends StatelessWidget {
   /// the bars, the composer.
   final List<Widget> composer;
 
+  final bool followWindow;
+
   /// A phone on its side with the keyboard up keeps a strip of chat: the
   /// header and the dock step aside until the keyboard goes, so the latest
   /// messages stay in sight above the composer.
   static bool typingOf(BuildContext context) =>
-      MediaQuery.viewInsetsOf(context).bottom > 0 && MediaQuery.sizeOf(context).height < WindowClass.compactHeight;
+      MediaQuery.sizeOf(context).height < WindowClass.compactHeight && MediaQuery.viewInsetsOf(context).bottom > 0;
 
   /// Where the list's content starts: below the header, or only below the
   /// status bar while the header is aside ([typing]). On desktop [ChatLayout]
@@ -110,10 +144,33 @@ class ChatChrome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return ChatColumn(followWindow: followWindow, child: _pane(context));
+  }
+
+  Widget _pane(BuildContext context) {
+    final floating = BoxConstraints(maxWidth: followWindow ? double.infinity : AppSpace.floatingWidth);
     return CustomMultiChildLayout(
-      delegate: ChatLayout(edges.veilHeight, desktop: isDesktop && !aside),
+      delegate: ChatLayout(
+        edges.veilHeight,
+        desktop: isDesktop && !aside,
+        asideTop: aside ? headerHeightOf(context, typing: true) : null,
+      ),
       children: [
-        LayoutId(id: _Slot.body, child: RepaintBoundary(child: body)),
+        // A short conversation cannot be dragged to dismiss an iPhone
+        // keyboard. Only unclaimed taps in the chat body go to the composer.
+        LayoutId(
+          id: _Slot.body,
+          child: RepaintBoundary(
+            child: defaultTargetPlatform == TargetPlatform.iOS
+                ? GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    excludeFromSemantics: true,
+                    onTap: composerFocus?.unfocus,
+                    child: body,
+                  )
+                : body,
+          ),
+        ),
         LayoutId(id: _Slot.pluginOverlay, child: pluginOverlay),
         // Progressive blur aligned 1:1 with the bottom veil's dynamic feather
         // band (+6dp tucked behind the solid composer veil), positioned
@@ -173,10 +230,8 @@ class ChatChrome extends StatelessWidget {
         LayoutId(
           id: _Slot.palette,
           child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: AppSpace.floatingWidth),
-              child: palette,
-            ),
+            heightFactor: 1,
+            child: ConstrainedBox(constraints: floating, child: palette),
           ),
         ),
         LayoutId(
@@ -189,12 +244,17 @@ class ChatChrome extends StatelessWidget {
               // 12 at the sides like the header's keys above.
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
               child: Center(
+                heightFactor: 1,
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: AppSpace.floatingWidth),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: composer,
+                  constraints: floating,
+                  child: SingleChildScrollView(
+                    primary: false,
+                    reverse: true,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: composer,
+                    ),
                   ),
                 ),
               ),
@@ -370,18 +430,22 @@ class _DockAsideState extends State<DockAside> with SingleTickerProviderStateMix
     child: widget.child,
     builder: (context, child) {
       final t = _height.value;
+      final opacity = ((t - 0.4) / 0.6).clamp(0.0, 1.0);
       return IgnorePointer(
-        ignoring: widget.aside,
+        ignoring: widget.aside || opacity == 0,
         child: ExcludeSemantics(
-          excluding: t == 0,
+          excluding: opacity == 0,
           child: TickerMode(
             enabled: t > 0,
-            child: Align(
-              alignment: Alignment.bottomCenter,
-              heightFactor: t,
-              // Gone before the space closes, so nothing shows over the
-              // chat while it folds.
-              child: Opacity(opacity: ((t - 0.4) / 0.6).clamp(0.0, 1.0), child: child),
+            // Align shrinks the slot, but still paints the entire deck over
+            // the banner above. Clip only in motion so shadows survive at rest.
+            child: ClipRect(
+              clipBehavior: t == 1 ? Clip.none : Clip.hardEdge,
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                heightFactor: t,
+                child: Opacity(opacity: opacity, child: child),
+              ),
             ),
           ),
         ),
@@ -444,7 +508,7 @@ enum _Slot { body, pluginOverlay, veilBlur, veil, header, palette, composer }
 /// 不走「帧后报高度、下一帧再 setState」:那样胶囊升起 / 收回的每一帧列表
 /// 都晚一拍,最后一条消息和胶囊之间时而压住、时而露出一道缝。
 class ChatLayout extends MultiChildLayoutDelegate {
-  ChatLayout(this.veilHeight, {this.desktop = false});
+  ChatLayout(this.veilHeight, {this.desktop = false, this.asideTop});
 
   /// 列表视口伸到输入条上沿以下的距离:底色从这里往下实心;静止贴底时向上羽化
   /// [bottomRestFeather]（恰好落在列表 8dp 底部留白内,末条消息保持清晰）,
@@ -469,21 +533,32 @@ class ChatLayout extends MultiChildLayoutDelegate {
   /// message text and footnotes never bleed behind the top-bar glass pills.
   final bool desktop;
 
+  /// The landscape keyboard fades the header out without changing its size.
+  /// Only the status bar still needs space in that mode.
+  final double? asideTop;
+
   @override
   void performLayout(Size size) {
     final width = size.width;
-    // Height unbounded, as under a bottom-anchored Positioned: the slots
-    // shrink-wrap their content (their Centers would fill a bounded height).
     final along = BoxConstraints(minWidth: width, maxWidth: width);
-    final composer = layoutChild(_Slot.composer, along);
+    final header = layoutChild(_Slot.header, along);
+    positionChild(_Slot.header, Offset.zero);
+
+    // A tall draft with banners can fill a freeform window. Keep one
+    // tappable strip of history and scroll the excess above the input.
+    final contentTop = asideTop ?? header.height;
+    final available = math.max(0.0, size.height - contentTop);
+    // With the header out of the way the strip starts at the status bar.
+    // It already includes the top gap and the list's overlap below the card.
+    final strip = asideTop == null ? kMinInteractiveDimension : kMinInteractiveDimension - AppSpace.sm - overlap;
+    final history = math.min(strip, available / 2);
+    final composer = layoutChild(_Slot.composer, along.copyWith(maxHeight: available - history));
     final top = size.height - composer.height;
     positionChild(_Slot.composer, Offset(0, top));
     final bodyOverlap = math.min(overlap, composer.height);
     final solid = math.max(0.0, composer.height - bodyOverlap);
     veilHeight.value = solid;
 
-    final header = layoutChild(_Slot.header, along);
-    positionChild(_Slot.header, Offset.zero);
     final bodyTop = desktop ? header.height : 0.0;
     final bodyHeight = math.max(0.0, top + bodyOverlap - bodyTop);
     layoutChild(_Slot.body, BoxConstraints.tight(Size(width, bodyHeight)));
@@ -498,7 +573,12 @@ class ChatLayout extends MultiChildLayoutDelegate {
     positionChild(_Slot.pluginOverlay, Offset(0, header.height));
 
     final paletteWidth = math.max(0.0, width - 2 * _side);
-    final palette = layoutChild(_Slot.palette, BoxConstraints(minWidth: paletteWidth, maxWidth: paletteWidth));
+    // An unbounded palette puts its first rows above the screen. Give
+    // the command and mention lists their actual scrollable height.
+    final palette = layoutChild(
+      _Slot.palette,
+      BoxConstraints.tightFor(width: paletteWidth).copyWith(maxHeight: math.max(0, top - _gap - contentTop)),
+    );
     positionChild(_Slot.palette, Offset(_side, top - _gap - palette.height));
     if (uiTraceEnabled) {
       uiTrace('chat', 'slots', {
@@ -513,7 +593,8 @@ class ChatLayout extends MultiChildLayoutDelegate {
   }
 
   @override
-  bool shouldRelayout(ChatLayout oldDelegate) => oldDelegate.veilHeight != veilHeight || oldDelegate.desktop != desktop;
+  bool shouldRelayout(ChatLayout oldDelegate) =>
+      oldDelegate.veilHeight != veilHeight || oldDelegate.desktop != desktop || oldDelegate.asideTop != asideTop;
 }
 
 /// Applies the 对话字号 setting to chat content only (header and composer

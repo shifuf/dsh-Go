@@ -1,12 +1,15 @@
 import 'dart:collection';
+import 'dart:math' as math;
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../state/artifacts.dart';
 import '../../state/chat_state.dart';
+import '../../state/settings_state.dart' show AppSettings;
+import '../../state/unified_conversation.dart';
 import 'chat_rows.dart';
-import 'tool_view.dart' show ToolCardPlacement;
+import 'tool_view.dart' show ToolCardPlacement, isPeerTool;
 
 /// Keeps historical row objects and their key index while a draft streams
 /// (reply text, thinking, a tool call's arguments). Structural changes still
@@ -15,7 +18,12 @@ import 'tool_view.dart' show ToolCardPlacement;
 class ChatRowsCache {
   ChatState? _state;
   bool _foldTurns = false;
+  bool _keepFoldedReplies = false;
+  bool _hideReasoning = false;
+  int _liveProcessCount = AppSettings.defaultLiveProcessCount;
+  String? _revealReply;
   bool _compactTools = false;
+  bool _expandTools = false;
   List<TurnArtifacts> _artifacts = const [];
   List<ChatRow> _rows = const [];
   Map<String, int> _index = const {};
@@ -33,14 +41,27 @@ class ChatRowsCache {
   List<ChatRow> update(
     ChatState state, {
     required bool foldTurns,
+    bool keepFoldedReplies = false,
+    bool hideReasoning = false,
+    bool Function(String key)? hasReplyImages,
+    int liveProcessCount = AppSettings.defaultLiveProcessCount,
+    String? revealReply,
     List<TurnArtifacts> artifacts = const [],
     bool compactTools = false,
+    bool expandTools = false,
   }) {
     final previous = _state;
     List<ChatRow>? reused;
+    // The transcript's image map can change without replacing an item's text.
     if (previous != null &&
+        !(hideReasoning && hasReplyImages != null) &&
         foldTurns == _foldTurns &&
+        keepFoldedReplies == _keepFoldedReplies &&
+        hideReasoning == _hideReasoning &&
+        liveProcessCount == _liveProcessCount &&
+        revealReply == _revealReply &&
         compactTools == _compactTools &&
+        expandTools == _expandTools &&
         listEquals(artifacts, _artifacts) &&
         state.running == previous.running &&
         listEquals(state.approvals, previous.approvals) &&
@@ -53,7 +74,12 @@ class ChatRowsCache {
     }
     _state = state;
     _foldTurns = foldTurns;
+    _keepFoldedReplies = keepFoldedReplies;
+    _hideReasoning = hideReasoning;
+    _liveProcessCount = liveProcessCount;
+    _revealReply = revealReply;
     _compactTools = compactTools;
+    _expandTools = expandTools;
     _artifacts = artifacts;
     if (reused != null) {
       _rows = reused;
@@ -69,12 +95,39 @@ class ChatRowsCache {
         commands: state.commands,
         turns: state.turns,
         foldTurns: foldTurns,
+        keepFoldedReplies: keepFoldedReplies,
+        hideReasoning: hideReasoning,
+        hasReplyImages: hasReplyImages,
+        liveProcessCount: liveProcessCount,
+        revealReply: revealReply,
         artifacts: artifacts,
         compactTools: compactTools,
+        expandTools: expandTools,
       );
       _index = {for (var i = 0; i < _rows.length; i++) _rows[i].key: i};
     }
     return _rows;
+  }
+
+  /// The durable prefix of a live snapshot, including any frozen history.
+  /// With [previous], return its length only if the two prefixes are shared.
+  static int? livePrefixLength(List<ChatItem> items, {List<ChatItem>? previous}) {
+    final native = items is ConversationDisplayItems ? items.native : items;
+    if (native is! LiveChatItems) return null;
+    var length = native.durableLength;
+    if (items is ConversationDisplayItems) {
+      if (previous != null) {
+        if (previous is! ConversationDisplayItems ||
+            !identical(previous.prefix, items.prefix) ||
+            previous.skipped != items.skipped) {
+          return null;
+        }
+        previous = previous.native;
+      }
+      length = items.prefix.length + math.max(0, length - items.skipped);
+    }
+    if (previous != null && (previous is! LiveChatItems || !native.sharesDurablePrefix(previous))) return null;
+    return length;
   }
 
   List<ChatRow>? _reuseTail(List<ChatItem> previous, List<ChatItem> items, {required bool running}) {
@@ -85,10 +138,9 @@ class ChatRowsCache {
       return _rows;
     }
     if (previous.length != items.length) return null;
-    var start = 0;
-    if (previous is LiveChatItems && items is LiveChatItems && previous.sharesDurablePrefix(items)) {
-      start = previous.durableLength;
-    } else {
+    final shared = livePrefixLength(items, previous: previous);
+    var start = shared ?? 0;
+    if (shared == null) {
       // The transcript reuses durable ChatItems across deltas and makes the
       // streaming draft's items (no seq yet, at the end) anew when they change.
       // Check every item: a matching last key alone cannot detect a history edit.
@@ -109,6 +161,8 @@ class ChatRowsCache {
       if (!_isDraft(before) || !_isDraft(after) || before.key != after.key) return null;
       // Made anew but the same: the row keeps the item it has.
       if (_sameDraft(before, after)) continue;
+      // The name can arrive after the id. A peer call changes the grouping.
+      if (before is ToolChatItem && after is ToolChatItem && before.name != after.name) return null;
       final next = _replaceDraft(rows, before, after);
       if (next == null) return null;
       rows = next;
@@ -153,6 +207,8 @@ class ChatRowsCache {
           return _patchRow(rows, at, AssistantRow(after));
         case (final ToolCallRow row, final ToolChatItem after)
             when row.card == ToolCardPlacement.inline && _sameDraft(row.item, before):
+          // Search may expose a single call that a later peer exchange still displays.
+          if (isPeerTool(after) && rows.skip(at + 1).any((row) => row is PeerTalkRow)) return null;
           return _patchRow(rows, at, ToolCallRow(after));
         default:
           return null;
@@ -163,7 +219,11 @@ class ChatRowsCache {
     for (var i = rows.length - 1; i >= 0; i--) {
       if (rows[i] case PeerTalkRow(:final tools, :final earlier, :final live)) {
         final j = tools.indexWhere((tool) => tool.key == before.key);
-        if (j < 0) continue;
+        if (j < 0) {
+          // A later wait also renders the earlier send. Rebuild both together.
+          if (isPeerTool(after) && earlier.any((tool) => tool.key == before.key)) return null;
+          continue;
+        }
         if (!_sameDraft(tools[j], before)) return null;
         if (i < _unchangedPrefix!) _unchangedPrefix = i;
         return _patchRow(rows, i, PeerTalkRow([...tools]..[j] = after, earlier: earlier, live: live));
@@ -183,7 +243,10 @@ class ChatRowsCache {
 
   static List<ChatRow> _patchRow(List<ChatRow> rows, int index, ChatRow replacement) => switch (rows) {
     final _SinglePatchedRows single when single._index == index => _SinglePatchedRows(single._base, index, replacement),
-    final _SinglePatchedRows single => _MultiPatchedRows(single._base, {single._index: single._row, index: replacement}),
+    final _SinglePatchedRows single => _MultiPatchedRows(single._base, {
+      single._index: single._row,
+      index: replacement,
+    }),
     final _MultiPatchedRows multi => _MultiPatchedRows(multi._base, {...multi._patches, index: replacement}),
     _ => _SinglePatchedRows(rows, index, replacement),
   };

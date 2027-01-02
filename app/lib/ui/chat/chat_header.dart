@@ -28,6 +28,7 @@ import '../shell/adaptive/detail_panel_keys.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import '../plugins/native/native_header_actions.dart';
+import 'chat_column.dart';
 import 'header_schedule.dart';
 import 'model_sheet.dart' show ModelChip;
 
@@ -67,6 +68,7 @@ class ChatHeader extends ConsumerStatefulWidget {
     this.back,
     this.onTitleTap,
     this.onNewChat,
+    this.phoneMonitor,
     this.onCall,
     this.scrolledUnder,
     this.dshSession = true,
@@ -94,7 +96,7 @@ class ChatHeader extends ConsumerStatefulWidget {
   final VoidCallback? onTitleTap;
   final VoidCallback? onNewChat;
 
-  /// 「语音通话」 with this conversation; the key sits before 新对话's.
+  final Widget? phoneMonitor;
   final VoidCallback? onCall;
 
   /// Whether content has scrolled under the bar, 0..1. Drives the top fade:
@@ -235,7 +237,7 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
         // A computer's wide window: keep the keys near the reading column purely in layout
         // so sidebar folding and window resizing never rebuild the header glass pills.
         _DesktopHeaderPadding(
-          desktop: isDesktop,
+          desktop: isDesktop && !ChatColumn.followsWindow(context),
           top: top,
           child: BackdropGroup(
             child: SizedBox(
@@ -361,9 +363,6 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                       null => null,
                     },
                   ),
-                  // 语音通话, then 新对话: it mirrors the menu key and is gone on
-                  // the new-chat screen. On a wide window the key that unfolds
-                  // 对话详情 follows them.
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -374,6 +373,15 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                         backend: widget.backend,
                         style: headerButtonStyle,
                         gap: HeaderTrailingSlot.gap,
+                      ),
+                      SmoothSize(
+                        duration: AppMotion.of(context, AppMotion.quick),
+                        child: widget.phoneMonitor == null
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.only(left: HeaderTrailingSlot.gap),
+                                child: widget.phoneMonitor,
+                              ),
                       ),
                       SmoothSize(
                         duration: AppMotion.of(context, AppMotion.quick),

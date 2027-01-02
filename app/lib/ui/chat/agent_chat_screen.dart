@@ -10,28 +10,32 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../desktop/clipboard_attachments.dart';
 import '../../desktop/platform.dart';
 import '../../desktop/ui/file_drop_overlay.dart';
+import '../../desktop/window.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../l10n/question_text.dart';
 import '../../notify/chat_alerts.dart' show AlertKind, approvalText, questionText;
 import '../../plugins/native/native_model.dart';
 import '../../plugins/native/native_state.dart';
-import '../../plugins/native/native_surface.dart';
 import '../../speech/read_aloud.dart';
 import '../../state/agent_backend_state.dart';
+import '../../state/agent_workspace.dart';
+import '../../state/unified_conversation_state.dart';
+import 'unified_history.dart';
 import '../../state/agent_settings_state.dart' show agentChatControlsProvider, agentChatDefaultsProvider;
 import '../../state/engine_settings_state.dart' show FieldRef, engineSettingsProvider;
 import '../../state/android_features.dart';
 import '../../state/attachments.dart';
 import '../../state/chat_error_text.dart';
-import '../../state/chat_state.dart' show SendMode;
+import '../../state/chat_state.dart' show QuestionInput, SendMode;
 import '../../state/commands_state.dart';
 import '../../state/composer_insert.dart';
 import '../../state/composer_quote.dart';
 import '../../state/connection_state.dart';
+import '../../state/compose_inbox.dart';
 import '../../state/draft_store.dart';
-import '../../state/hosts_state.dart' show activeHostProvider, hostLabel;
+import '../../state/hosts_state.dart' show activeHostProvider, hostLabel, hostViewOwnerProvider;
 import '../../state/mention_state.dart';
-import '../../state/plugins_state.dart';
 import '../../state/run_activity.dart';
 import '../../state/session_search.dart' show folderLabel;
 import '../../state/settings_state.dart';
@@ -42,24 +46,27 @@ import '../agents/header_agents.dart' show HeaderBack;
 import '../common/brief_notice.dart';
 import '../common/expandable_toolbar.dart';
 import '../common/fluid_bits.dart';
+import '../common/keyboard_motion.dart';
 import '../common/smooth_size.dart';
 import '../common/status_dot.dart';
 import '../hive/second_look_sheet.dart';
 import '../pets/pet_perch.dart';
 import '../pets/pet_stage.dart';
+import '../phone/phone_monitor.dart';
 import '../plugins/native/composer_capsules.dart';
 import '../plugins/native/composer_strip.dart';
 import '../plugins/native/native_before_send_guard.dart';
 import '../plugins/native/native_capability_scope.dart';
-import '../plugins/native/native_panel.dart';
 import '../plugins/native/native_taps.dart';
 import '../plugins/native/rise_reveal.dart';
 import '../remote/agent_inventory_pages.dart';
+import '../remote/agent_engine_bar.dart' show AgentEngineComposerPill;
 import '../remote/agent_settings_page.dart';
 import '../remote/agent_sign_in_page.dart';
 import '../remote/channels/agent_channel_sheet.dart';
 import '../remote/channels/channel_bits.dart' show agentHasChannels;
 import '../session/agent_conversation_panel.dart' show AgentConversationPanel, openAgentDetail;
+import '../session/agent_session_rename.dart' show agentSessionAliasesProvider;
 import '../terminal/terminal_open.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -90,7 +97,8 @@ import 'voice/voice_controller.dart';
 import 'widgets/activity_strip.dart';
 import 'widgets/attachments.dart';
 import 'widgets/notice_row.dart' show ErrorBanner;
-import 'widgets/plus_panel.dart' show AttachChoice, ContextChoice, NativeToolChoice, showPlusPanel;
+import 'widgets/plus_panel.dart'
+    show AttachChoice, ContextChoice, NativeToolChoice, offersImagePaste, pickChatAttachments, showPlusPanel;
 import 'widgets/quote_chip.dart';
 import 'widgets/send_mode.dart';
 
@@ -137,6 +145,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
   StreamSubscription<String>? _toasts;
   String? _dismissedSlash;
   double? _keyboardInset;
+  final _inputRevision = ValueNotifier<int>(0);
 
   /// Draft ownership token retired on conversation switch or dispose.
   Object _draftScope = Object();
@@ -163,12 +172,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     queryPluginMentions: ({required query, prefix, required scope}) {
       final bridge = ref.read(nativeBridgeProvider);
       if (bridge == null) return Future.value(DshGoMentionResult.empty);
-      return bridge.queryMentions(
-        query: query,
-        prefix: prefix,
-        scope: scope,
-        locale: ref.read(nativeLocaleProvider),
-      );
+      return bridge.queryMentions(query: query, prefix: prefix, scope: scope, locale: ref.read(nativeLocaleProvider));
     },
   );
 
@@ -183,12 +187,6 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
 
   /// The composer and the palette over it: a tap in either keeps the palette.
   final _composerGroup = Object();
-
-  /// The conversation the list shows, for its fade-in. A new chat getting its
-  /// session goes on being the same one, and so does a saved conversation
-  /// getting its session back; another session, a new chat or another agent
-  /// is a new one ([AgentChatView.conversation]).
-  var _conversation = 0;
 
   /// The reply streaming in, as its pieces feel (声音与触感).
   final _texture = StreamTexture();
@@ -210,10 +208,6 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
   late final DraftStore _draftStore;
   late String _draftKey;
 
-  /// A new chat's first send is opening its session: the session it gets
-  /// takes this draft's place, unlike another conversation opening.
-  bool _openingNew = false;
-
   /// How the last turn ended, for the header's live region.
   String? _spoken;
 
@@ -221,6 +215,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (isDesktop) DesktopWindow.instance.visible.addListener(_visibilityChanged);
     _toasts = ref.read(agentChatProvider.notifier).toasts.listen((text) {
       if (mounted) showBriefNotice(context, text);
     });
@@ -231,6 +226,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     final view = ref.read(agentChatProvider);
     _draftKey = _keyOf(view.backendId, view.conversationKey);
     _showDraft(ref.read(draftStoreProvider).drafts[_draftKey]);
+    _lastInputText = _input.text;
     _input.addListener(_onInput);
     // Saved drafts arrive a moment after launch.
     ref.listenManual(draftStoreProvider.select((s) => s.loaded), (_, loaded) {
@@ -242,6 +238,10 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
       _syncOpenedSession(ref.read(agentChatProvider));
       _takeComposerInsert();
     });
+  }
+
+  void _visibilityChanged() {
+    if (DesktopWindow.instance.visible.value) unawaited(ref.read(agentChatProvider.notifier).refreshSleeping());
   }
 
   /// Emits `session.opened` when entering or switching to an external conversation.
@@ -258,6 +258,34 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     if ((ref.read(nativeContributionsProvider).rev ?? '').isEmpty) return;
     _lastOpenedExtSession = extSid;
     emitNativeSessionOpened(ref, sessionId: extSid, backend: view.backendId);
+  }
+
+  void _takeShares(AgentShareTarget target) {
+    if (!mounted || ref.read(agentShareTargetProvider) != target) return;
+    final inbox = ref.read(agentShareInboxProvider(target).notifier);
+    while (true) {
+      final request = inbox.take();
+      if (request == null) break;
+      if (request.text.isEmpty && request.attachments.isEmpty) {
+        if (request.problems.firstOrNull case final problem?) _toast(problem);
+        continue;
+      }
+      final view = ref.read(agentChatProvider);
+      if (view.conversationKey != null || view.opening || view.loading) {
+        // newChat switches the draft synchronously, then detaches the old session.
+        unawaited(_controller.newChat());
+      }
+      final merged = mergeIntoDraft(text: _input.text, attachments: _drafts, request: request, filesAllowed: true);
+      if (merged.text != _input.text) {
+        _input.value = TextEditingValue(
+          text: merged.text,
+          selection: TextSelection.collapsed(offset: merged.text.length),
+        );
+      }
+      // Use the same per-backend image handling as a paste or file picker.
+      _addDrafts(merged.attachments.skip(_drafts.length).toList(), problem: merged.problem);
+      _focus.requestFocus();
+    }
   }
 
   /// Consumes a cross-page plugin insert/attach targeting this external conversation.
@@ -285,18 +313,12 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     Future.microtask(() => ref.read(agentDraftProvider.notifier).put(null));
   }
 
-  /// A suggestion goes into the composer, as on DSH's new chat.
-  void _suggest(String prompt) {
-    _input.value = TextEditingValue(
-      text: prompt,
-      selection: TextSelection.collapsed(offset: prompt.length),
-    );
-    _focus.requestFocus();
-  }
+  void _suggest(String prompt) => appendChatSuggestion(_input, _focus, prompt);
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (isDesktop) DesktopWindow.instance.visible.removeListener(_visibilityChanged);
     _draftScope = Object();
     unawaited(_toasts?.cancel());
     _mentions.dispose();
@@ -307,6 +329,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     scheduleMicrotask(() => flag.set(false));
     _input.dispose();
     _focus.dispose();
+    _inputRevision.dispose();
     _edges.dispose();
     _toTop?.dispose();
     super.dispose();
@@ -325,23 +348,36 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
 
   void _reportVoice() => _voiceFlag.set(_voice.active);
 
+  late String _lastInputText;
   void _onInput() {
+    if (_lastInputText == _input.text) return;
+    final previous = _lastInputText;
+    _lastInputText = _input.text;
+    final wasSlash = previous.trimLeft().startsWith('/');
+    final isSlash = _input.text.trimLeft().startsWith('/');
+    var paletteChanged = wasSlash || isSlash;
     if (_dismissedSlash != null && _dismissedSlash != _input.text) _dismissedSlash = null;
-    if (_sendToolbar != null && _sendToolbar!.text != _input.text) _sendToolbar = null;
+    if (_dismissedSlash == null && previous != _input.text && !wasSlash && !isSlash) {
+      paletteChanged = false;
+    }
+    if (_sendToolbar != null && _sendToolbar!.text != _input.text) {
+      _sendToolbar = null;
+      setState(() {});
+    }
     _saveDraft();
-    setState(() {});
+    if (paletteChanged) _inputRevision.value++;
   }
 
-  void _dismissPalette() => setState(() => _dismissedSlash = _input.text);
+  void _dismissPalette() {
+    _dismissedSlash = _input.text;
+    _inputRevision.value++;
+  }
 
   // ---------------------------------------------------------------------------
   // 草稿
 
   /// [backend]'s conversation [session] on the active Host (null: its new chat).
-  String _keyOf(String backend, String? session) {
-    final host = ref.read(activeHostProvider);
-    return 'agent:${host.kind.name}.${host.id}:$backend:${session ?? 'new'}';
-  }
+  String _keyOf(String backend, String? session) => agentDraftKey(ref.read(hostViewOwnerProvider), backend, session);
 
   void _saveDraft() => _draftStore.save(_draftKey, _input.text, _drafts);
 
@@ -360,13 +396,14 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     return false;
   }
 
-  void _onConversation((String, String?, int)? previous, (String, String?, int) next) {
+  void _onConversation((String, String?, int, bool)? previous, (String, String?, int, bool) next) {
     if (previous == null) return;
     final key = _keyOf(next.$1, next.$2);
     final sameChat = previous.$1 == next.$1 && previous.$3 == next.$3;
-    if (sameChat && key != _draftKey && (previous.$2 != null || _openingNew)) {
-      // The new chat got its session (or the Host names a saved one's
-      // differently): its draft and quote go with it.
+    final wasOpening = previous.$4;
+    if (sameChat && key != _draftKey && (previous.$2 != null || wasOpening)) {
+      // An explicitly opened session (first send or model picker) owns the
+      // new-chat draft. Restoring the last session loads its own instead.
       final from = _draftKey;
       _draftStore.clear(from);
       ref.read(composerQuoteProvider.notifier).move(from, key);
@@ -377,7 +414,6 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
       _switchDraft(key);
     }
     if (sameChat) return;
-    _conversation++;
     _edges.resetTop();
     _edges.resetBottom();
   }
@@ -409,7 +445,11 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
   /// One open question that typed text can answer (not a plan to approve or
   /// a sign-in step), and nothing else waiting: as DSH's composer answers it.
   static UserQuestionRequest? _composerQuestion(AgentChatView view) => switch (view.questions) {
-    [final request] when request.questions.length == 1 && !request.isPlanReview && !request.isSignIn =>
+    [final request]
+        when request.questions.length == 1 &&
+            request.acceptsCustomAnswer(0) &&
+            !request.isPlanReview &&
+            !request.isSignIn =>
       view.approvals.isEmpty ? request : null,
     _ => null,
   };
@@ -486,47 +526,46 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
       }
     }
     _input.clear();
-    if (question != null) {
-      Feel.cue(Cue.send);
-      await _controller.answer(question, [QuestionAnswer(question.questions.single.id, custom: sendText)]);
-      return;
-    }
     setState(() => _drafts = const []);
     _saveDraft();
     ref.read(composerQuoteProvider.notifier).clear(quoteKey);
     // A new message: the reply being read aloud is old news.
     ref.read(readAloudProvider.notifier).stop();
-    _openingNew = view.conversationKey == null;
-    final bool ok;
-    try {
-      ok = await switch (mode) {
-        SendMode.interrupt => _controller.interruptAndSend(sendText, images: drafts),
-        SendMode.steer => _controller.send(sendText, steer: true, images: drafts),
-        _ => _controller.send(sendText, images: drafts),
-      };
-    } finally {
-      _openingNew = false;
-    }
+    final ok = question != null
+        ? await _controller.answer(question, [QuestionAnswer(question.questions.single.id, custom: sendText)])
+        : await switch (mode) {
+            SendMode.interrupt => _controller.interruptAndSend(sendText, images: drafts),
+            SendMode.steer => _controller.send(sendText, steer: true, images: drafts),
+            _ => _controller.send(sendText, images: drafts),
+          };
     if (ok) {
       Feel.cue(Cue.send);
+      if (mounted && identical(scope, _draftScope) && _input.text.isEmpty && View.of(context).viewInsets.bottom > 0) {
+        _focus.unfocus();
+      }
     } else if (mounted) {
-      _giveBack(typed, drafts, quote);
+      _giveBack(identical(scope, _draftScope) ? _draftKey : quoteKey, typed, drafts, quote);
     }
   }
 
   /// 没发出去: the words, pictures and quote back into the composer (only
   /// where the person has not started on something new).
-  void _giveBack(String text, List<DraftAttachment> drafts, String? quote) {
-    if (quote != null && ref.read(composerQuoteProvider)[_draftKey] == null) {
-      ref.read(composerQuoteProvider.notifier).set(_draftKey, quote);
+  void _giveBack(String key, String text, List<DraftAttachment> attachments, String? quote) {
+    // Restore the message as a whole. A late reply must not attach its
+    // files or quote to something the user has started writing since.
+    if (ref.read(draftStoreProvider).drafts.containsKey(key) || ref.read(composerQuoteProvider).containsKey(key)) {
+      return;
     }
-    if (_drafts.isEmpty && drafts.isNotEmpty) setState(() => _drafts = drafts);
-    if (_input.text.isEmpty) {
-      _input.value = TextEditingValue(
-        text: text,
-        selection: TextSelection.collapsed(offset: text.length),
-      );
+    if (quote != null) ref.read(composerQuoteProvider.notifier).set(key, quote);
+    if (_draftKey != key) {
+      _draftStore.save(key, text, attachments);
+      return;
     }
+    if (attachments.isNotEmpty) setState(() => _drafts = attachments);
+    _input.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
     _saveDraft();
   }
 
@@ -563,7 +602,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
   };
 
   /// 「接着说」: what is said goes into the draft at the caret; null without dictation.
-  VoidCallback? get _dictateMore => !_voice.available || _voice.active
+  VoidCallback? get _dictateMore => !_voice.available || _voice.active || !ref.read(voiceEntriesProvider).input
       ? null
       : () {
           _dismissSendToolbar();
@@ -630,21 +669,26 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
   int _maxPictures(AgentChatView view) =>
       min(maxAttachments, view.capabilities.imageLimits?.maxImagesPerMessage ?? maxAttachments);
 
-  Future<void> _attach() async {
+  Future<void> _attach({AttachChoice? direct}) async {
     final key = _draftKey;
+    final scope = _draftScope;
+    bool current() => mounted && identical(scope, _draftScope) && key == _draftKey;
     final view = ref.read(agentChatProvider);
-    final choice = await showPlusPanel(
-      context,
-      contextUse: (
-        fraction: view.contextFraction,
-        used: view.transcript.contextUsed,
-        window: view.transcript.contextMax,
-      ),
-      dsh: false,
-      backend: view.backendId,
-    );
-    if (choice is ContextChoice && mounted && key == _draftKey) return showAgentUsageSheet(context);
-    if (choice is NativeToolChoice && mounted && key == _draftKey) {
+    final choice =
+        direct ??
+        await showPlusPanel(
+          context,
+          contextUse: (
+            fraction: view.contextFraction,
+            used: view.transcript.contextUsed,
+            window: view.transcript.contextMax,
+          ),
+          dsh: false,
+          backend: view.backendId,
+        );
+    if (!mounted || !current()) return;
+    if (choice is ContextChoice) return showAgentUsageSheet(context);
+    if (choice is NativeToolChoice) {
       return runNativeAction(
         context,
         ref,
@@ -653,22 +697,24 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
         composer: _nativeHost,
       );
     }
-    if (choice is! AttachChoice || !mounted || key != _draftKey) return;
+    if (choice is! AttachChoice) return;
     final room = maxAttachments - _drafts.length;
     if (room <= 0) {
       _toast(appL10n.chatAttachmentLimit(maxAttachments));
       return;
     }
-    final picker = ref.read(attachmentPickerProvider);
     final PickedAttachments picked;
     try {
-      picked = switch (choice.source) {
-        AttachSource.gallery => PickedAttachments(await picker.pickImages(limit: room)),
-        AttachSource.camera => PickedAttachments([?await picker.takePhoto()]),
-        AttachSource.files => await picker.pickFiles(limit: room, heldBytes: totalAttachmentBytes(_drafts)),
-      };
+      picked = await pickChatAttachments(
+        context,
+        ref.read(attachmentPickerProvider),
+        choice.source,
+        limit: room,
+        heldBytes: totalAttachmentBytes(_drafts),
+        current: current,
+      );
     } on PlatformException catch (e) {
-      if (!mounted) return;
+      if (!current()) return;
       _toast(
         e.code.contains('denied') || e.code.contains('permission')
             ? appL10n.chatAttachmentPermission
@@ -676,15 +722,15 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
       );
       return;
     } catch (e) {
-      if (mounted) _toast(chatErrorText(e, action: appL10n.chatReadFailed));
+      if (current()) _toast(chatErrorText(e, action: appL10n.chatReadFailed));
       return;
     }
-    if (mounted && key == _draftKey) _addDrafts(picked.attachments, problem: picked.problem);
+    if (current()) _addDrafts(picked.attachments, problem: picked.problem);
   }
 
   /// An image from the keyboard (screenshot, sticker): into the tray, not sent.
   void _pasteContent(KeyboardInsertedContent content) {
-    final picture = keyboardPicture(content);
+    final picture = pastedPicture(content.data);
     if (picture == null) return _toast(appL10n.chatReadImageFailed);
     _addDrafts([picture]);
   }
@@ -780,7 +826,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
 
   /// The palette ([agentSlashCommands]): the App's rows, then the agent's own.
   /// While no session is running (a new chat, or one asleep) the agent's own
-  /// are the ones its last session listed; picking one starts the session
+  /// are the ones its last session listed. Sending one starts the session
   /// with it, and the agent reads it as it would any typed command.
   List<SlashCommand> _commandsOf(AgentChatView view) {
     final caps = view.capabilities;
@@ -816,8 +862,9 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     ];
   }
 
-  static IconData _slashIconOf(SlashCommand command) =>
-      command.kind == SlashCommandKind.plugin ? (command.nativeCommand?.icon ?? AppIcons.plugin) : agentSlashIcon(command);
+  static IconData _slashIconOf(SlashCommand command) => command.kind == SlashCommandKind.plugin
+      ? (command.nativeCommand?.icon ?? AppIcons.plugin)
+      : agentSlashIcon(command);
 
   AgentBackendInfo? _backendInfo(String backendId) =>
       ref.read(agentBackendsProvider).value?.backends.where((b) => b.id == backendId).firstOrNull;
@@ -888,24 +935,21 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
 
   void _pick(SlashCommand command) {
     Feel.tick();
+    final view = ref.read(agentChatProvider);
+    final completion = slashPickCompletion(command, _commandsOf(view), _input.value);
+    if (completion != null) {
+      _input.value = completion;
+      _focus.requestFocus();
+      return;
+    }
     if (command.kind == SlashCommandKind.app) {
       _input.clear();
       _runOwn(command.name);
       return;
     }
     if (command.kind == SlashCommandKind.plugin) {
-      if (command.takesInput) {
-        final text = '/${command.name} ';
-        _input.value = TextEditingValue(
-          text: text,
-          selection: TextSelection.collapsed(offset: text.length),
-        );
-        _focus.requestFocus();
-        return;
-      }
       final native = command.nativeCommand;
       if (native == null) return;
-      final view = ref.read(agentChatProvider);
       _input.clear();
       unawaited(
         runNativeSlashCommand(
@@ -918,15 +962,6 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
           composer: _nativeHost,
         ),
       );
-      return;
-    }
-    if (command.takesInput) {
-      final text = '/${command.name} ';
-      _input.value = TextEditingValue(
-        text: text,
-        selection: TextSelection.collapsed(offset: text.length),
-      );
-      _focus.requestFocus();
       return;
     }
     _input.clear();
@@ -953,11 +988,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
       _dismissSendToolbar();
       final last = ref.read(agentChatProvider).turns.lastOrNull;
       final end = turnEndOf(last);
-      _spoken = switch (end) {
-        AlertKind.stopped => context.l10n.commonStopped,
-        AlertKind.done => context.l10n.chatTurnCompleted,
-        _ => context.l10n.chatTurnError,
-      };
+      _spoken = turnEndAnnouncement(context.l10n, end, last);
       if (inFront()) feelTurnEnd(end, last?.duration);
     });
     ref.listen(agentChatProvider.select((v) => v.approvals.lastOrNull?.eventId), (previous, next) {
@@ -981,15 +1012,31 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final view = ref.watch(agentChatProvider);
+    final container = ref.watch(unifiedConversationProvider.select((s) => s.active));
+    final activeSession = container?.sessions[view.backendId]?.id;
+    final displayItems = container != null && container.messages.isNotEmpty
+        ? container.displayItems(view.backendId, activeSession, view.items)
+        : view.items;
+    final target = ref.watch(agentShareTargetProvider);
+    if (target != null &&
+        target.backend == view.backendId &&
+        ref.watch(draftStoreProvider.select((s) => s.loaded)) &&
+        ref.watch(agentShareInboxProvider(target)).isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _takeShares(target));
+    }
+    final cliProblem = AgentCliProblem.detect(view.backendId, view.error);
     ref.listen(agentDraftProvider, (_, text) => _takeDraft(text));
-    ref.listen(agentChatProvider.select((v) => (v.backendId, v.conversationKey, v.conversation)), _onConversation);
+    ref.listen(
+      agentChatProvider.select((v) => (v.backendId, v.conversationKey, v.conversation, v.opening)),
+      _onConversation,
+    );
     ref.listen(agentChatProvider.select((v) => (v.backendId, v.sessionId)), (_, _) {
       _syncOpenedSession(ref.read(agentChatProvider));
     });
     ref.listen(composerInsertProvider, (_, next) {
       if (next != null) _takeComposerInsert();
     });
-    ref.listen(activeHostProvider, (_, _) {
+    ref.listen(hostViewOwnerProvider, (_, _) {
       final view = ref.read(agentChatProvider);
       _switchDraft(_keyOf(view.backendId, view.conversationKey));
     });
@@ -1010,6 +1057,10 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     final narrow = viewport.narrow;
     // DSH's rule for the model at the composer's foot: a phone held upright.
     final composerOpens = viewport.composerOpens;
+    final showEngines =
+        composerOpens &&
+        ref.watch(operatingSystemProvider) == 'android' &&
+        connection?.client.canReachAgentBackends == true;
     final approval = view.approvals.firstOrNull;
     final question = view.questions.firstOrNull;
     // As DSH's header: what waits on you, else how the turn went, read out.
@@ -1066,10 +1117,11 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     // A phone on its side typing: the header and the bars step aside.
     final typing = ChatChrome.typingOf(context);
     final headerHeight = ChatChrome.headerHeightOf(context, typing: typing);
-    final empty = view.items.isEmpty && view.pending == null;
+    final empty = displayItems.isEmpty && view.pending == null;
     // A conversation whose log is on its way is not a new chat: the place
     // waits for it, as DSH's list does while a session loads.
     final awaited = empty && (view.loading || view.saved != null);
+    final canWake = connected && view.asleep && view.error == null;
     ref.watch(agentChatDefaultsProvider(view.backendId).select((defaults) => defaults.commands));
     ref.watch(_busySendProvider);
     final extSessionId = _extSessionIdOf(view);
@@ -1082,7 +1134,6 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     final hasPluginMentions = hasBridge && ref.watch(nativeComposerMentionsProvider(view.backendId)).isNotEmpty;
     if (hasBridge) ref.watch(nativeSlashCommandsProvider(view.backendId));
     final commands = _commandsOf(view);
-    final palette = _fullscreenDraft || !connected ? null : _palette(commands);
     final activity = _activityOf(view);
     final fraction = view.contextFraction;
     final quote = ref.watch(composerQuoteProvider.select((quotes) => quotes[_draftKey]));
@@ -1093,11 +1144,10 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     // even in default/auto mode so users can always inspect or switch it.
     final modes = ref.watch(agentChatControlsProvider).view;
     final hasModeEntry = agentShowsMode(modes);
+    final showMode = !awaited && hasModeEntry;
     final modeBesideStrip = activity != null && !typing && hasModeEntry;
 
-    final scaffold = Scaffold(
-      backgroundColor: Colors.transparent,
-      resizeToAvoidBottomInset: true,
+    final scaffold = ChatScaffold(
       // The pet stands over the page on the capsules above the composer
       // (they report themselves with PetPerch). It follows no conversation
       // here: what it reads from one is DSH's.
@@ -1108,6 +1158,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
           aside: typing,
           child: ChatChrome(
             edges: _edges,
+            composerFocus: _focus,
             veiled: !empty,
             aside: typing,
             body: awaited
@@ -1124,46 +1175,51 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                     ),
                   )
                 : ChatTextScale(
-                    // Keyed by conversation: opening another one fades it in.
-                    child: FluidFadeIn(
-                      key: ValueKey(_conversation),
-                      child: NotificationListener<ScrollMetricsNotification>(
+                    child: NotificationListener<ScrollMetricsNotification>(
+                      onNotification: (n) => _onListScroll(n.depth, n.metrics),
+                      child: NotificationListener<ScrollNotification>(
                         onNotification: (n) => _onListScroll(n.depth, n.metrics),
-                        child: NotificationListener<ScrollNotification>(
-                          onNotification: (n) => _onListScroll(n.depth, n.metrics),
-                          child: AgentChatList(
-                            items: view.items,
-                            turns: view.turns,
-                            running: view.running,
-                            transcript: view.transcript,
-                            approvals: view.approvals,
-                            questions: view.questions,
-                            pending: view.pending,
-                            sessionId: extSessionId,
-                            backend: view.backendId,
-                            onRespond: controller.respond,
-                            onAllowAlways: controller.allowAlways,
-                            onAllowForSession: controller.allowForSession,
-                            onAnswer: controller.answer,
-                            onDismissQuestion: controller.dismissQuestion,
-                            onOpenSubagent: _openLane,
-                            onQuote: _quote,
-                            onSecondLook: ref.watch(secondLookProvider(view.backendId)).isEmpty
-                                ? null
-                                : () => unawaited(_secondLook(view.backendId)),
-                            onOpenTurn: _openProgress,
-                            toTop: _toTop,
-                            // Under the header and the composer, as DSH's list.
-                            topPadding: headerHeight,
-                            bottomPadding: ChatLayout.overlap,
-                          ),
+                        child: AgentChatList(
+                          workspace: ref.watch(activeAgentWorkspaceProvider),
+                          key: ValueKey((view.backendId, view.conversation)),
+                          items: displayItems,
+                          turns: view.turns,
+                          running: view.running,
+                          transcript: view.transcript,
+                          approvals: view.approvals,
+                          questions: view.questions,
+                          pending: view.pending,
+                          onLoadEarlier: view.hasEarlier && view.connected ? controller.loadEarlier : null,
+                          loadingEarlier: view.loadingEarlier,
+                          sessionId: extSessionId,
+                          backend: view.backendId,
+                          onRespond: controller.respond,
+                          onAllowAlways: controller.allowAlways,
+                          onAllowForSession: controller.allowForSession,
+                          onAnswer: controller.answer,
+                          onDismissQuestion: controller.dismissQuestion,
+                          onOpenSubagent: _openLane,
+                          onQuote: _quote,
+                          onSecondLook: ref.watch(secondLookProvider(view.backendId)).isEmpty
+                              ? null
+                              : () => unawaited(_secondLook(view.backendId)),
+                          onOpenTurn: _openProgress,
+                          toTop: _toTop,
+                          // Under the header and the composer, as DSH's list.
+                          topPadding: headerHeight,
+                          bottomPadding: ChatLayout.overlap,
                         ),
                       ),
                     ),
                   ),
             header: ChatHeader(
+              phoneMonitor: connection?.isLocal == true && ref.watch(operatingSystemProvider) == 'android'
+                  ? PhoneMonitorButton(sessionId: view.session?.phoneSessionId)
+                  : null,
               scrolledUnder: empty ? null : _edges.scrolledUnder,
-              title: view.title?.isNotEmpty == true ? view.title! : l10n.commonNewChat,
+              title:
+                  ref.watch(agentSessionAliasesProvider)[view.sessionId] ??
+                  (view.title?.isNotEmpty == true ? view.title! : l10n.commonNewChat),
               status: status,
               detail: headerDetails.isEmpty ? null : headerDetails.join(' · '),
               onOpenDrawer: widget.onOpenDrawer,
@@ -1187,10 +1243,10 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
               backend: view.backendId,
             ),
             palette: ListenableBuilder(
-              listenable: _mentions,
+              listenable: Listenable.merge([_inputRevision, _mentions]),
               builder: (context, _) {
                 final mention = connected && !_fullscreenDraft && hasPluginMentions && _mentions.isOpen;
-                final activePalette = mention ? null : palette;
+                final activePalette = mention || _fullscreenDraft || !connected ? null : _palette(commands);
                 return PopScope<Object?>(
                   canPop: !_fullscreenDraft && !mention && activePalette == null && !toolbarOpen,
                   onPopInvokedWithResult: (didPop, _) {
@@ -1222,6 +1278,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
               },
             ),
             composer: [
+              const ConversationError(),
               // Banners are capsules too: the pet stands on the topmost one
               // (an empty slot is 0 high).
               PetPerch(
@@ -1235,7 +1292,8 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                       : Padding(
                           padding: const EdgeInsets.only(bottom: 8),
                           child: ErrorBanner(
-                            message: view.error!,
+                            message: cliProblem?.hint(l10n) ?? view.error!,
+                            details: cliProblem == null ? null : view.error,
                             onDismiss: controller.dismissError,
                             action: view.retryable
                                 ? (label: l10n.commonRetry, onPressed: () => unawaited(controller.retry()))
@@ -1250,14 +1308,25 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                 duration: AppMotion.of(context, AppMotion.standard),
                 curve: AppMotion.std,
                 alignment: Alignment.bottomLeft,
-                child: activity == null && !typing && !awaited && hasModeEntry
+                child: activity == null && !typing && (showMode || canWake)
                     ? Padding(
                         padding: const EdgeInsets.only(bottom: 8),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: PetPerch(
-                            kind: PerchKind.banner,
-                            child: AgentModeCapsule(view: modes),
+                        child: PetPerch(
+                          kind: PerchKind.banner,
+                          active: showMode,
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                if (showMode) AgentModeCapsule(view: modes),
+                                if (canWake)
+                                  TextButton(
+                                    onPressed: () => unawaited(controller.wake()),
+                                    child: Text(l10n.agentWake),
+                                  ),
+                              ],
+                            ),
                           ),
                         ),
                       )
@@ -1309,7 +1378,11 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                   decoratePanel: false,
                   deferEscapeToFocus: _focus,
                   onDismiss: _dismissSendToolbar,
-                  panel: SendModeToolbar(onPick: _pickSendToolbarMode, modes: _sendModes(view), onDictate: _dictateMore),
+                  panel: SendModeToolbar(
+                    onPick: _pickSendToolbarMode,
+                    modes: _sendModes(view),
+                    onDictate: _dictateMore,
+                  ),
                   bar: Composer(
                     key: ValueKey(_draftKey),
                     fullscreen: _fullscreenDraft,
@@ -1317,13 +1390,18 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                     controller: _input,
                     focusNode: _focus,
                     groupId: _composerGroup,
+                    holdEmptyFieldToTalk: ref.watch(settingsProvider.select((s) => s.holdEmptyFieldToTalk)),
+                    canSendVoiceOnRelease: () =>
+                        _drafts.isEmpty &&
+                        ref.read(settingsProvider).sendVoiceOnRelease &&
+                        ref.read(composerQuoteProvider)[_draftKey] == null,
                     hardwareEnterSends: ref.watch(settingsProvider.select((s) => s.hardwareEnterSends)),
                     // The send sound plays from _send, once the message has gone.
                     sendSound: false,
                     connected: connected,
                     running: view.running,
                     stopping: view.stopping,
-                    busy: view.opening || view.pending != null,
+                    busy: view.loading || view.opening || view.pending != null,
                     // The tool row and the strip already say an approval waits:
                     // the hint stays the plain one.
                     waiting: approval != null || question != null,
@@ -1348,17 +1426,20 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                       _ => isDesktop ? l10n.desktopAgentRunningHintBusy : l10n.agentRunningHintBusy,
                     },
                     placeholder: l10n.agentBackendPlaceholder(label),
-                    // The page's context: Scaffold drops the keyboard inset below.
-                    maxLines: Composer.linesFor(context),
                     onSend: () => unawaited(_send()),
                     onSendOptions: _sendOptions,
                     onStop: () => unawaited(controller.stop()),
-                    voice: _voice,
+                    voice: ref.watch(voiceEntriesProvider).input ? _voice : null,
                     onKeyEvent: _composerKey,
-                    onContentInserted: connected ? _pasteContent : null,
+                    // Android negotiates image MIME types on first focus, even during startup.
+                    onContentInserted: _pasteContent,
+                    onPasteImage: offersImagePaste(ref) && connected
+                        ? () => _attach(direct: const AttachChoice(AttachSource.clipboard))
+                        : null,
                     onDesktopPaste: isDesktop && connected ? _pasteDesktop : null,
-                    hasDesktopClipboardAttachment:
-                        isDesktop && connected ? () => ref.read(desktopClipboardProvider).hasAttachment() : null,
+                    hasDesktopClipboardAttachment: isDesktop && connected
+                        ? () => ref.read(desktopClipboardProvider).hasAttachment()
+                        : null,
                     hasAttachments: _drafts.isNotEmpty,
                     leading: TextFieldTapRegion(
                       groupId: _composerGroup,
@@ -1368,8 +1449,16 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                         contextFraction: fraction,
                       ),
                     ),
-                    keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
-                    footer: composerOpens ? const AgentComposerModelPill() : null,
+                    keepFooterOpen: showEngines,
+                    footer: composerOpens
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Flexible(child: AgentComposerModelPill()),
+                              if (showEngines) const AgentEngineComposerPill(),
+                            ],
+                          )
+                        : null,
                     tray: ComposerTrayStack.maybe(
                       quote: switch (quote) {
                         final quote? => QuoteChip(
@@ -1395,13 +1484,15 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
     final droppable = DesktopDropOverlay(
       enabled: connected,
       onDrop: (paths) => unawaited(_dropFiles(paths)),
-      child: scaffold,
+      child: ref.watch(operatingSystemProvider) == 'android'
+          ? EasedKeyboardInset(composer: _input, child: scaffold)
+          : scaffold,
     );
 
     // 「分享」 in here shares this conversation, not the DSH chat behind it.
     return AgentShareScope(
       title: view.title?.isNotEmpty == true ? view.title! : label,
-      items: view.items,
+      items: displayItems,
       turns: view.turns,
       model: view.model,
       child: _toTop == null ? droppable : PrimaryScrollController(controller: _toTop, child: droppable),
@@ -1428,7 +1519,17 @@ class _AgentComposerHost implements NativeAttachmentComposerHost, NativeBackendC
   String get draft => _state._input.text;
 
   @override
+  bool get draftIsCurrent =>
+      _state.mounted && _state._draftStore.matches(_state._draftKey, _state._input.text, _state._drafts);
+
+  @override
   void insert(String text) => _state._insertText(text);
+
+  @override
+  void replaceDraft(String text) {
+    _state._input.value = TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length));
+    _state._focus.requestFocus();
+  }
 
   @override
   void attach(List<DraftAttachment> drafts) => _state._addDrafts(drafts);
@@ -1477,158 +1578,10 @@ class _AgentNativeComposerBarState extends ConsumerState<_AgentNativeComposerBar
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _AgentComposerStripSlot(sessionId: widget.sessionId, backend: widget.backend, visible: widget.visible),
+          ComposerStripSlot(sessionId: widget.sessionId, backend: widget.backend, visible: widget.visible),
           _AgentComposerCapsuleBar(sessionId: widget.sessionId, backend: widget.backend, visible: widget.visible),
         ],
       ),
-    );
-  }
-}
-
-class _AgentComposerStripSlot extends ConsumerStatefulWidget {
-  const _AgentComposerStripSlot({required this.sessionId, required this.backend, required this.visible});
-
-  final String? sessionId;
-  final String backend;
-  final bool visible;
-
-  @override
-  ConsumerState<_AgentComposerStripSlot> createState() => _AgentComposerStripSlotState();
-}
-
-class _AgentComposerStripSlotState extends ConsumerState<_AgentComposerStripSlot> with WidgetsBindingObserver {
-  Timer? _turn;
-  int _index = 0;
-  int _readyCount = 0;
-  bool _tickerEnabled = true;
-  bool _routeCurrent = true;
-  ({NativeStrip strip, String text, String? icon, String? tone})? _last;
-
-  bool get _canRotate {
-    final lifecycle = WidgetsBinding.instance.lifecycleState;
-    return widget.visible &&
-        _tickerEnabled &&
-        _routeCurrent &&
-        (lifecycle == null || lifecycle == AppLifecycleState.resumed);
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _tickerEnabled = TickerMode.valuesOf(context).enabled;
-    _routeCurrent = ModalRoute.of(context)?.isCurrent ?? true;
-    _schedule(_readyCount);
-  }
-
-  @override
-  void didUpdateWidget(_AgentComposerStripSlot oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.visible != widget.visible) _schedule(_readyCount);
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) => _schedule(_readyCount);
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _turn?.cancel();
-    super.dispose();
-  }
-
-  void _schedule(int count) {
-    _readyCount = count;
-    if (count < 2 || !_canRotate) {
-      _turn?.cancel();
-      _turn = null;
-      return;
-    }
-    _turn ??= Timer.periodic(StripMetrics.turn, (_) {
-      if (mounted) setState(() => _index++);
-    });
-  }
-
-  void _tap(NativeStrip strip) {
-    final plugin = ref.read(nativeContributionsProvider).plugin(strip.package);
-    final panel = plugin?.panels.where((p) => p.id == strip.panel).firstOrNull;
-    if (panel != null) {
-      unawaited(openNativePanel(context, panel, sessionId: widget.sessionId, backend: widget.backend));
-    } else if (strip.tappable) {
-      unawaited(
-        runNativeTap(
-          context,
-          ref,
-          package: strip.package,
-          surface: NativeSurface.composerStrip,
-          id: strip.id,
-          scope: DshGoScope(sessionId: widget.sessionId, backend: widget.backend),
-        ),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final strips = ref.watch(nativeStripsForBackendProvider(widget.backend)).take(StripMetrics.live).toList();
-    final scope = DshGoScope(sessionId: widget.sessionId, backend: widget.backend);
-    final ready = <({NativeStrip strip, String text, String? icon, String? tone})>[];
-    for (final strip in strips) {
-      final state = ref.watch(
-        nativeSurfaceProvider(
-          NativeSurfaceKey(
-            package: strip.package,
-            surface: NativeSurface.composerStrip,
-            id: strip.id,
-            scope: scope,
-            live: strip.live,
-          ),
-        ),
-      );
-      final line = nativeStripLine(strip, state);
-      if (line.text.isNotEmpty) ready.add((strip: strip, text: line.text, icon: line.icon, tone: line.tone));
-    }
-    _schedule(ready.length);
-    final shown = ready.isEmpty ? null : ready[_index % ready.length];
-    if (shown != null) _last = shown;
-    final last = _last;
-    Widget? strip;
-    if (last != null) {
-      final package = last.strip.package;
-      final plugin = ref.watch(nativeContributionsProvider.select((c) => c.plugin(package)));
-      final bundle = ref.watch(
-        installedPluginsProvider.select((s) => s.value?.where((b) => b.name == package).firstOrNull),
-      );
-      final opens = plugin?.panels.any((p) => p.id == last.strip.panel) ?? false;
-      strip = Padding(
-        padding: const EdgeInsets.only(bottom: StripMetrics.below),
-        child: PetPerch(
-          kind: PerchKind.plugin,
-          active: widget.visible && shown != null,
-          child: AnimatedSwitcher(
-            duration: AppMotion.of(context, AppMotion.standard),
-            child: ComposerStrip(
-              key: ValueKey('${last.strip.package}#${last.strip.id}'),
-              package: package,
-              title: ref.watch(nativePluginTitleProvider(package)),
-              icon: last.icon ?? plugin?.icon,
-              avatar: bundle?.meta?.icon,
-              tone: last.tone,
-              text: last.text,
-              onTap: opens || last.strip.tappable ? () => _tap(last.strip) : null,
-            ),
-          ),
-        ),
-      );
-    }
-    return RiseReveal(
-      open: widget.visible && shown != null,
-      child: strip ?? const SizedBox(width: double.infinity),
     );
   }
 }
@@ -1769,7 +1722,7 @@ RunActivity? _activityOf(AgentChatView view) {
   if (view.stopping) return make(ActivityKind.stopping, appL10n.commonStopping);
   if (view.transcript.compacting != null) return make(ActivityKind.compaction, appL10n.activityCompacting);
   if (view.questions.isNotEmpty) {
-    final question = view.questions.first.questions.firstOrNull?.question ?? '';
+    final question = view.questions.first.questions.firstOrNull?.promptText(appL10n) ?? '';
     return make(
       ActivityKind.question,
       appL10n.commonWaitingAnswer,
