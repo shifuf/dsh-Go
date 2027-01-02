@@ -481,7 +481,7 @@ void main() {
               children: [
                 Builder(
                   builder: (context) => TextButton(
-                    onPressed: () => unawaited(showPlusPanel(context, files: true, call: false)),
+                    onPressed: () => unawaited(showPlusPanel(context, files: true)),
                     child: const Text('open-plus'),
                   ),
                 ),
@@ -882,7 +882,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('devices-firewall-allow')));
       await _settle(tester, 10);
       expect(find.byKey(const ValueKey('devices-firewall-feedback')), findsOneWidget);
-      expect(find.textContaining('已取消确认'), findsOneWidget);
+      expect(find.textContaining('没有放行'), findsOneWidget);
 
       nextResult = const WindowsFirewallResult(outcome: WindowsFirewallOutcome.failed, code: 'elevation_failed');
       await tester.tap(find.byKey(const ValueKey('devices-firewall-allow')));
