@@ -39,14 +39,32 @@
   "pullRequestOpenFailed": "Не удалось открыть браузер",
   "pullRequestRefresh": "Обновить",
   "pullRequestStale": "Сейчас не удаётся связаться с GitHub. Показаны последние полученные данные.",
-  "pullRequestRateLimited": "Без входа GitHub даёт 60 запросов в час с одной сети; лимит обновится в {time}. После входа — 5000 в час.",
-  "pullRequestSignInNeeded": "Репозиторий {repo} может быть приватным. Войдите в GitHub, чтобы видеть PR и проверки.",
-  "pullRequestNoAccess": "Аккаунт GitHub @{login} не видит {repo}. Возможно, организация должна одобрить это приложение на GitHub, или нужен другой аккаунт.",
+  "pullRequestRateLimited": "Достигнут лимит запросов GitHub до {time}. После входа он выше",
+  "pullRequestSignInNeeded": "Не видно PR в {repo}. Войдите в GitHub и повторите",
+  "pullRequestNoAccess": "У @{login} нет доступа к {repo}. Смените аккаунт или попросите организацию одобрить приложение",
   "pullRequestSignIn": "Войти в GitHub",
   "pullRequestSwitchAccount": "Другой аккаунт",
   "pullRequestSignedIn": "Проверка через GitHub @{login}",
-  "pullRequestAnonymous": "Вход в GitHub не выполнен: доступны только публичные репозитории и 60 запросов в час с сети",
+  "pullRequestAnonymous": "Вход не выполнен: только публичные репозитории",
   "pullRequestSignOut": "Выйти",
   "pullRequestSignInTitle": "Войти в GitHub для просмотра PR",
-  "pullRequestSignInLead": "После входа отображаются PR и CI приватных репозиториев. Право repo в GitHub включает запись, но приложение использует его только для чтения PR, проверок и ревью. Токен хранится на этом устройстве и отправляется только на api.github.com. Его можно отозвать в любой момент в «Settings › Applications» на GitHub."
+  "githubProjects": "Проекты GitHub",
+  "githubProjectsLead": "Войдите, чтобы просматривать и клонировать доступные вам публичные и приватные репозитории. Проекты сохраняются в папке ~/workspace/github на этом устройстве.",
+  "githubClone": "Клонировать в рабочую область",
+  "githubCloning": "Клонирование",
+  "githubExists": "Эта папка уже существует. Добавьте её в разделе «Рабочая область».",
+  "githubCloneFailed": "Не удалось клонировать репозиторий. Проверьте подключение к сети и права доступа к репозиторию.",
+  "githubAddFailed": "Репозиторий клонирован в {path}. Добавьте эту папку в разделе «Рабочая область».",
+  "githubEmpty": "Нет доступных репозиториев",
+  "githubMore": "Ещё проекты",
+  "githubPrivate": "Приватный",
+  "githubPublic": "Публичный",
+  "pullRequestSignInLead": "Разрешение repo в GitHub включает право на запись. Приложение использует его для чтения репозиториев, PR и результатов проверок, а также для клонирования выбранных проектов на это устройство. Учётные данные хранятся в защищённом хранилище устройства и используются только для доступа к GitHub.",
+  "@githubAddFailed": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  }
 }
