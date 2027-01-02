@@ -1,17 +1,19 @@
 # Recall ownership: upstream has no companion-history quarantine or retired-origin admission before adapter preparation and dispatch (companion-recall-engine.test.mjs, companion-history-runtime.test.mjs).
 # Phone memory: upstream does not carry the app-owned context proof to final physical request admission (companion-phone-memory-integration.test.mjs).
 # Auxiliary calls: upstream prepareCall lacks a single-use bound-adapter entry with request-local JPEG capability and physical-call receipts (companion-auxiliary-integration.test.mjs, companion-chat-usage-integration.test.mjs).
+# Scope bridged Codex and Claude attribution to its stream and cleanup; agent-client-identity.test.mjs.
 --- a/node_modules/@deepseek-ai/dsh-llm/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-llm/lib/index.js
-@@ -1,3 +1,7 @@
+@@ -1,3 +1,8 @@
 +import { createHash as recallHash } from "node:crypto";
 +import { lstatSync as recallLstat } from "node:fs";
 +import { homedir as recallHomedir } from "node:os";
 +import { join as recallJoin, resolve as recallResolve } from "node:path";
++import { AsyncLocalStorage } from "node:async_hooks";
  import { createRequire } from "node:module";
  import { Remote, RemoteError, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
  import { assertNever, deepFreeze, snapshotJsonValue } from "@deepseek-ai/dsh-util-values";
-@@ -6,6 +10,229 @@
+@@ -6,6 +11,229 @@
  import { HarnessError } from "@deepseek-ai/dsh-error";
  import z from "@deepseek-ai/schemastery";
  import { MAX_TIMER_DELAY_MS } from "@deepseek-ai/dsh-timeout";
@@ -241,7 +243,24 @@
  //#region lib/types/error.js
  /**
  * LLM failure codes and helpers over the shared Harness error base. The base
-@@ -1851,6 +2078,8 @@
+@@ -902,6 +1130,7 @@
+ * {@link attributionHeaders} — omission falls back to this default; nothing
+ * can suppress attribution entirely.
+ */
++const requestIdentity = new AsyncLocalStorage();
+ const APP_IDENTITY = {
+ 	product: "deepseek-harness",
+ 	version,
+@@ -929,6 +1158,8 @@
+ * @returns headers to merge into the provider request (currently just `user-agent`).
+ */
+ function attributionHeaders(identity = APP_IDENTITY) {
++	const request = requestIdentity.getStore();
++	if (identity === APP_IDENTITY && request !== void 0) return { ...request };
+ 	return { "user-agent": userAgent(identity) };
+ }
+ //#endregion
+@@ -1869,6 +2100,8 @@
  				value: _metadata
  			});
  		}
@@ -250,7 +269,7 @@
  		adapters = (__runInitializers(this, _instanceExtraInitializers), /* @__PURE__ */ new Map());
  		directory = /* @__PURE__ */ new Map();
  		discoveries = /* @__PURE__ */ new Map();
-@@ -2276,7 +2505,8 @@
+@@ -2312,7 +2545,8 @@
  		* @param configure - pure control selection, called once before defaults and validation.
  		* @returns a prepared config and its registration-bound stream entry point.
  		*/
@@ -260,13 +279,10 @@
  			signal?.throwIfAborted();
  			const { provider, model, ...controls } = config;
  			const registration = this.registration(provider);
-@@ -2315,6 +2545,130 @@
- 						modelInfo,
- 						dispatch: (options) => adapterCall.stream(options)
- 					});
-+				}
-+			});
-+		}
+@@ -2354,6 +2588,139 @@
+ 				}
+ 			});
+ 		}
 +		/** Keep every callable selected route; report observation limits honestly. */
 +		companionAuxiliaryCapability(provider) {
 +			const adapter = this.registration(provider).adapter;
@@ -282,19 +298,28 @@
 +			const registration = this.registration(provider);
 +			const capability = this.companionAuxiliaryCapability(provider);
 +			if (registration.adapter.dshGoCompanionScreenImage !== true) return;
++			// Project a square through the selected model's own resize and byte
++			// policy. No provider request or durable attachment is needed.
++			const withLimits = (detail) => {
++				const edge = registration.adapter.dshGoCompanionScreenMaxSide;
++				if (edge === void 0) return detail;
++				const target = registration.adapter.imageRequestTarget(provider, model, { width: edge, height: edge, bytes: 1048576 });
++				return Object.freeze({ ...detail, maxImageSide: Math.min(edge, target.width, target.height),
++					maxImageBytes: Math.min(1048576, target.imageTargetBytes, target.maxImageBytes) });
++			};
 +			if (capability?.physicalDispatch !== "fetch-invoked") {
 +				const call = await registration.adapter.prepareCall(provider, model, signal);
 +				signal?.throwIfAborted();
 +				if (this.adapters.get(provider) !== registration) throw new LlmError("Screen image provider changed", "COMPANION_AUXILIARY_STALE");
 +				const info = this.normalizeModelInfo(registration, model, call.model);
 +				if (info.inputModalities?.includes("image") !== true || typeof call.companionScreen?.stream !== "function") return;
-+				return call.companionScreen.capability;
++				return withLimits(call.companionScreen.capability);
 +			}
 +			const info = await this.resolveModelInfoFor(registration, model, signal);
 +			signal?.throwIfAborted();
 +			if (this.adapters.get(provider) !== registration) throw new LlmError("Screen image provider changed", "COMPANION_AUXILIARY_STALE");
 +			if (info.inputModalities?.includes("image") !== true) return;
-+			return Object.freeze({ ...capability, transientImage: "jpeg-512-inline" });
++			return withLimits({ ...capability, transientImage: "jpeg-512-inline" });
 +		}
 +		/** Owner bridge only: no Session, AgentLoop, tool execution or llm/stream middleware. */
 +		async prepareCompanionAuxiliaryCall(config, signal, observer) {
@@ -388,10 +413,13 @@
 +						agentMessage = assembler.message({ provider: resolved.provider, model: resolved.model,
 +							...replayState === void 0 ? {} : { replayState } });
 +					})();
- 				}
- 			});
- 		}
-@@ -2366,10 +2720,11 @@
++				}
++			});
++		}
+ 		registration(provider) {
+ 			const registration = this.adapters.get(provider);
+ 			if (!registration) throw new LlmError(`no adapter registered for provider "${provider}"`, "NO_ADAPTER");
+@@ -2402,10 +2769,11 @@
  		* downstream consumer failures remain thrown plugin or consumer errors.
  		*/
  		async *adapterStream(options, prepared) {
@@ -404,7 +432,7 @@
  				let modelInfo;
  				let resolvedConfig;
  				let dispatch;
-@@ -2405,8 +2760,25 @@
+@@ -2441,8 +2809,25 @@
  					};
  					if (Object.isFrozen(resolvedOptions)) deepFreeze(projectedOptions);
  				}
@@ -431,7 +459,7 @@
  				yield adapterFailureChunk(error, options.signal);
  				return;
  			}
-@@ -2422,6 +2794,7 @@
+@@ -2458,6 +2843,7 @@
  						};
  					} catch (error) {
  						completed = true;
@@ -439,7 +467,7 @@
  						yield adapterFailureChunk(error, options.signal);
  						return;
  					}
-@@ -2429,12 +2802,17 @@
+@@ -2465,12 +2851,17 @@
  						completed = true;
  						return;
  					}
@@ -460,15 +488,32 @@
  				}
  			}
  		}
-@@ -2453,6 +2831,7 @@
+@@ -2489,6 +2880,24 @@
  			return this.streamWithRegistration(options);
  		}
  		streamWithRegistration(options, prepared) {
 +			dshGoRecall.guardLlm(this.ctx, options);
++			if (options.clientIdentity === "codex" || options.clientIdentity === "claude") {
++				const identity = { "user-agent": options.clientUserAgent ?? options.clientIdentity };
++				return (async function* () {
++					const iterator = requestIdentity.run(identity, () =>
++						this.ctx.waterfall(this, "llm/stream", options, () => this.adapterStream(options, prepared))[Symbol.asyncIterator]());
++					let completed = false;
++					try {
++						while (true) {
++							const item = await requestIdentity.run(identity, () => iterator.next());
++							if (item.done) { completed = true; return; }
++							yield item.value;
++						}
++					} finally {
++						if (!completed) await requestIdentity.run(identity, () => iterator.return?.());
++					}
++				}).call(this);
++			}
  			return this.ctx.waterfall(this, "llm/stream", options, () => this.adapterStream(options, prepared));
  		}
  	};
-@@ -2485,4 +2864,4 @@
+@@ -2521,4 +2930,4 @@
  	};
  }
  //#endregion
