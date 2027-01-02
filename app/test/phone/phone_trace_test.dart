@@ -87,6 +87,14 @@ SessionLogEvent _replace(SessionLogEvent event, {String? type, int? time, Map<St
     });
 
 void main() {
+  test('native traces distinguish Root Shell from Android Shell', () {
+    for (final tool in ['shell', 'android_shell']) {
+      final call = PhoneTraceCall.fromMap(_call('id', tool, 0, 1));
+      expect(call.tool, tool);
+    }
+    expect(PhoneTraceCall.fromMap(_call('id', 'other', 0, 1)).tool, 'unknown');
+  });
+
   group('native time accounting', () {
     test('partitions the native task window without counting human wait twice', () {
       final summary = PhoneTraceSummary(PhoneTrace.fromMap(_native())).toJson();
