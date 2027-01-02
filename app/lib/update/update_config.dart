@@ -1,13 +1,13 @@
 /// Where in-app updates come from. Everything network-facing about updates is
 /// configured here; the conventions and trade-offs are in `docs/release.md`.
 ///
-/// Checks compare our own release feed and GitHub's manifest. Beta builds
-/// also compare their channel ([UpdateChannel], `go.chimneys.ai/beta/update.json`).
+/// Checks read this repository's GitHub release manifest. An explicitly
+/// configured release feed or beta channel can add another source.
 /// The GitHub API backs up its manifest; public accelerators are a last resort.
 ///
 /// Build-time overrides (no code change needed):
 /// - `--dart-define=DSH_UPDATE_CHANNEL=run` locks the build to the public
-///   preview track (`dl.chimneys.ai/run/update.json`, no GitHub or mirrors);
+///   preview track (requires an explicit mirror or feed);
 /// - `--dart-define=DSH_BETA_CHANNEL_ORIGIN=https://example.com` moves the beta
 ///   channel;
 /// - `--dart-define=DSH_UPDATE_MIRROR=https://example.com` moves the copy of
@@ -19,7 +19,7 @@
 library;
 
 /// GitHub repository the releases live in.
-const updateRepo = 'ccch1mneyyy/dsh-go';
+const updateRepo = 'shifuf/dsh-Go';
 
 /// `releases/latest` of the REST API: tag, notes, assets with sizes and
 /// SHA-256 digests. Unauthenticated: 60 requests per hour per IP.
@@ -40,10 +40,9 @@ Uri githubReleaseAsset(String tag, String name) =>
 /// `/beta/`; public files come from [updateDownloadOrigin].
 const updateMirrorOrigin = 'https://go.chimneys.ai';
 
-/// Our public copy of the release files (an R2 bucket): `/update.json`, the
-/// latest public manifest with absolute asset URLs, and
-/// `/download/<version>/<file>` for every file of every release.
-const updateDownloadOrigin = 'https://dl.chimneys.ai';
+/// Optional release-file mirror. Builds use this repository's GitHub Releases
+/// unless a mirror is supplied through DSH_UPDATE_MIRROR.
+const updateDownloadOrigin = '';
 
 /// Standalone preview track (`DSH Run`, package `...dsh_app.run`): serves its
 /// own manifest at `/run/update.json` and files under `/run/<version>/`.
@@ -59,7 +58,7 @@ class UpdateChannel {
 
   /// Null when [token] is empty or [origin] isn't an HTTPS origin (plain HTTP
   /// only for a loopback test server).
-  static UpdateChannel? tryCreate({required String token, String origin = updateMirrorOrigin}) {
+  static UpdateChannel? tryCreate({required String token, String origin = ''}) {
     final t = token.trim();
     final uri = Uri.tryParse(origin.trim().replaceFirst(RegExp(r'/+$'), ''));
     if (t.isEmpty || uri == null || uri.host.isEmpty || (uri.path.isNotEmpty && uri.path != '/')) return null;
@@ -153,7 +152,7 @@ const _feedDefine = String.fromEnvironment('DSH_UPDATE_FEED', defaultValue: _uns
 const _mirrorsDefine = String.fromEnvironment('DSH_UPDATE_MIRRORS', defaultValue: _unset);
 const _channelDefine = String.fromEnvironment('DSH_UPDATE_CHANNEL');
 const _betaTokenDefine = String.fromEnvironment('DSH_BETA_CHANNEL_TOKEN');
-const _betaOriginDefine = String.fromEnvironment('DSH_BETA_CHANNEL_ORIGIN', defaultValue: updateMirrorOrigin);
+const _betaOriginDefine = String.fromEnvironment('DSH_BETA_CHANNEL_ORIGIN');
 
 /// Whether this build is pinned to the standalone `DSH Run` preview track.
 bool get isRunUpdateChannel => _channelDefine.trim().toLowerCase() == runUpdateChannel;
@@ -180,7 +179,7 @@ UpdateSources buildUpdateSources({
   String? accelerators,
   String updateChannel = '',
   String channelToken = '',
-  String channelOrigin = updateMirrorOrigin,
+  String channelOrigin = '',
 }) {
   final origin = mirror.trim().replaceFirst(RegExp(r'/+$'), '');
   if (updateChannel.trim().toLowerCase() == runUpdateChannel) {
@@ -243,18 +242,89 @@ class UpdateEndpoint {
   String toString() => '$id <$url>';
 }
 
+/// A GitHub accelerator takes a complete https://github.com/... URL after
+/// the prefix. Never store embedded credentials, target URLs or query strings.
+String? normalizeUpdateProxy(String input) {
+  final raw = input.trim();
+  try {
+    final uri = Uri.parse(raw);
+    if (!uri.isScheme('https') ||
+        uri.host.isEmpty ||
+        uri.port < 1 ||
+        uri.port > 65535 ||
+        uri.authority.contains('@') ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        RegExp(r'[\s\\]').hasMatch(raw)) {
+      return null;
+    }
+    if (RegExp(r'https?://', caseSensitive: false).hasMatch(uri.pathSegments.join('/'))) return null;
+    return '${uri.toString().replaceFirst(RegExp(r'/+$'), '')}/';
+  } on FormatException {
+    // The port and percent-encoded path segments can fail on first access.
+    return null;
+  }
+}
+
+/// One preference value keeps the previous custom address when switching modes.
+class UpdateSourcePreference {
+  const UpdateSourcePreference({this.id = 'auto', this.customPrefix});
+
+  final String id;
+  final String? customPrefix;
+
+  List<String> get stored => [id, customPrefix ?? ''];
+
+  static UpdateSourcePreference restore(List<String>? value, UpdateSources sources) {
+    if (value == null || value.length != 2) return const UpdateSourcePreference();
+    final prefix = normalizeUpdateProxy(value.last);
+    final id = value.first;
+    final known = id == 'official' || (id == 'custom' && prefix != null) || sources.accelerators.any((m) => m.id == id);
+    return UpdateSourcePreference(id: known ? id : 'auto', customPrefix: prefix);
+  }
+
+  UpdateMirror? proxy(UpdateSources sources) {
+    if (id != 'custom') return sources.accelerators.where((m) => m.id == id).firstOrNull;
+    final prefix = normalizeUpdateProxy(customPrefix ?? '');
+    return prefix == null ? null : UpdateMirror(id: id, label: Uri.parse(prefix).host, prefix: prefix);
+  }
+}
+
 /// The ordered list of update sources.
 ///
 /// Metadata ties prefer the beta channel, then our feed, then GitHub, then
 /// accelerators. A previously selected accelerator wins ties among accelerators.
 /// Downloads use the asset URL and its configured mirrors as before.
 class UpdateSources {
-  const UpdateSources({this.channel, this.feed, this.useGithubApi = true, this.mirrors = const [UpdateMirror.github]});
+  const UpdateSources({
+    this.channel,
+    this.feed,
+    this.useGithubApi = true,
+    this.mirrors = const [UpdateMirror.github],
+    this.selectedProxy,
+  });
 
   final UpdateChannel? channel;
   final Uri? feed;
   final bool useGithubApi;
   final List<UpdateMirror> mirrors;
+  final String? selectedProxy;
+
+  Iterable<UpdateMirror> get accelerators => mirrors.where((mirror) => mirror.prefix != null);
+  bool get canChooseSource => mirrors.contains(UpdateMirror.github);
+
+  UpdateSources withPreference(UpdateSourcePreference preference) {
+    if (!canChooseSource || preference.id == 'auto') return this;
+    final chosen = preference.proxy(this);
+    if (chosen == null && preference.id != 'official') return this;
+    return UpdateSources(
+      channel: channel,
+      feed: feed,
+      useGithubApi: useGithubApi,
+      mirrors: [?chosen, ...mirrors.where((m) => m.prefix == null)],
+      selectedProxy: chosen?.id,
+    );
+  }
 
   List<UpdateEndpoint> metadataEndpoints({String? preferred}) {
     final manifests = [
@@ -301,6 +371,15 @@ class UpdateSources {
           out.add(DownloadUrl(rewritten, mirrorId: mirror.id, label: mirror.label));
         }
       }
+    }
+    // A user-selected route wins over the cached mirror and a manifest's
+    // CDN link. A beta download still goes to its authenticated endpoint first.
+    if (selectedProxy case final id?) {
+      return [
+        ...out.where((u) => u.headers.isNotEmpty),
+        ...out.where((u) => u.mirrorId == id),
+        ...out.where((u) => u.headers.isEmpty && u.mirrorId != id),
+      ];
     }
     return out;
   }
