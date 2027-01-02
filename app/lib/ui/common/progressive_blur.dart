@@ -5,7 +5,6 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
-import '../../desktop/platform.dart';
 import '../theme/motion.dart';
 import '../theme/surfaces.dart';
 import 'ui_trace.dart';
@@ -144,13 +143,11 @@ class ProgressiveBlur extends StatelessWidget {
           );
         },
       );
-    } else if (isDesktop) {
-      // Desktop Skia lacks fragment-shader backdrop filters; stacking 7 full-width
-      // BackdropFilters per edge (14 passes across top + bottom) stalls scrolling.
-      // Use a single eased backdrop-tinted veil instead.
-      strip = _buildDesktopSoftVeil(context, clampedIntensity);
     } else {
-      strip = _buildSteppedStrip(effectiveSigma);
+      // The OpenGL fallback also cannot keep seven full-width BackdropFilters
+      // responsive while a long chat scrolls. A single eased tint preserves the
+      // edge transition without forcing repeated background-filter passes.
+      strip = _buildDesktopSoftVeil(context, clampedIntensity);
     }
 
     if (inner == null) {
@@ -195,10 +192,7 @@ class ProgressiveBlur extends StatelessWidget {
           ),
       ],
     );
-    return ClipRect(
-      clipper: trim > 0 ? _OccludedEdgeClipper(direction, trim) : null,
-      child: stack,
-    );
+    return ClipRect(clipper: trim > 0 ? _OccludedEdgeClipper(direction, trim) : null, child: stack);
   }
 
   Widget _buildDesktopSoftVeil(BuildContext context, double clampedIntensity) {
