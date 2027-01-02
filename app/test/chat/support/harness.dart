@@ -15,6 +15,7 @@ import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/state/usage_state.dart';
+import 'package:dsh_app/ui/common/app_messenger.dart';
 import 'package:dsh_app/ui/common/side_insets.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -58,7 +59,7 @@ Widget testApp(Widget home, {Brightness brightness = Brightness.light, List<Over
       supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       // As the app's root does (lib/app.dart).
-      builder: (context, child) => MirroredSideInsets(child: child!),
+      builder: (context, child) => AppMessenger(child: MirroredSideInsets(child: child!)),
       home: home,
     ),
   );
@@ -184,6 +185,11 @@ class FakeChatController extends ChatController {
   }
 
   @override
+  void discardFailed(PendingPrompt prompt) {
+    state = state.copyWith(pending: state.pending.where((p) => !identical(p, prompt)).toList());
+  }
+
+  @override
   Future<bool> retryFailed(PendingPrompt prompt, String text) async {
     final ok = await send(text, attachments: prompt.attachments);
     if (ok) {
@@ -225,6 +231,16 @@ class FakeChatController extends ChatController {
   Future<List<PendingPrompt>> cancel() async {
     cancels++;
     return const [];
+  }
+
+  @override
+  Future<bool> pauseForEngineSwitch() async {
+    if (state.loading || !state.controlReady || ref.read(activeConnectionProvider).value?.hasDsh != true) {
+      return false;
+    }
+    // The fixed snapshot has no follow stream to acknowledge a stop.
+    if (state.running) cancels++;
+    return true;
   }
 
   @override
@@ -290,13 +306,24 @@ class FakeChatController extends ChatController {
   final reported = <String>[];
 
   /// What a fork returns; null = it failed.
-  ForkOutcome? forkOutcome = const ForkOutcome('fork-session');
+  FutureOr<ForkOutcome?> forkOutcome = const ForkOutcome('fork-session');
 
   @override
   int? branchPointAfter(AssistantChatItem item) => branchPoints[item.seq];
 
   @override
   String? replyMessageId(AssistantChatItem item) => replyIds[item.seq];
+
+  @override
+  bool canBranchCurrent = false;
+
+  int currentBranchRequests = 0;
+
+  @override
+  Future<ForkOutcome?> branchCurrent() async {
+    currentBranchRequests++;
+    return forkOutcome;
+  }
 
   @override
   Future<ForkOutcome?> branchAfter(AssistantChatItem item) async {
@@ -308,7 +335,7 @@ class FakeChatController extends ChatController {
   final forkActions = <String>[];
 
   @override
-  Future<ForkOutcome?> forkBeforePrompt(UserChatItem item, {String? action}) async {
+  Future<ForkOutcome?> forkBeforePrompt(UserChatItem item, {String? action, bool bumpTitle = false}) async {
     edited.add(item.seq);
     forkActions.add(action ?? '分叉失败');
     return forkOutcome;
@@ -388,6 +415,8 @@ class FakeUsage extends SessionUsageController {
 
   @override
   SessionUsage build() => usage;
+
+  void updateUsage(SessionUsage next) => state = next;
 }
 
 /// `commands/list` as DSH 0.2.x returns it (descriptor JSON).
@@ -436,18 +465,21 @@ class ChatHarness {
     this.connected = true,
     String created = 'new-session',
     this.usage = const {},
+    this.hostCommands,
     this.balance = healthyBalance,
     this.settings = const AppSettings(loaded: true, apiKey: testKey),
     this.catalog,
     this.runtime,
     this.extra = const [],
     this.newChatCatalogs = false,
+    this.agentPresets = const [],
     FakePicker? picker,
   }) : sessions = FakeSessions(created: created),
        picker = picker ?? FakePicker();
 
   final String? session;
   final Map<String, ChatState> states;
+  final List<SlashCommand>? hostCommands;
   final bool connected;
   final FakeSessions sessions;
   final Map<String, SessionUsage> usage;
@@ -464,6 +496,7 @@ class ChatHarness {
   /// Off by default: suites that script their Host's traffic must not leave
   /// catalog requests in flight (test/chat/new_chat_options_test.dart opts in).
   final bool newChatCatalogs;
+  final List<AgentPresetInfo> agentPresets;
   final controllers = <String, FakeChatController>{};
   final balanceRequests = <String>[];
 
@@ -474,7 +507,9 @@ class ChatHarness {
   Completer<void>? catalogHold;
 
   List<Override> get overrides => [
-    activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(connected ? fakeConnection : null)),
+    // Loopback tests filter this override out inside RealSyncHttp. Only build
+    // the shared fake client when a widget actually reads the fake provider.
+    activeConnectionProvider.overrideWith((_) => AsyncData<HostConnection?>(connected ? fakeConnection : null)),
     // Local-engine features (account sign-in) read the on-device engine
     // directly; there is no native runtime in tests.
     localConnectionProvider.overrideWith(NoLocalEngine.new),
@@ -495,9 +530,9 @@ class ChatHarness {
       balanceRequests.add(key);
       return balance;
     }),
-    hostCommandsProvider.overrideWith((ref, sessionId) async => testHostCommands),
+    hostCommandsProvider.overrideWith((ref, sessionId) async => hostCommands ?? testHostCommands),
     if (!newChatCatalogs) ...[
-      agentPresetsProvider.overrideWith((ref) async => null),
+      agentPresetsProvider.overrideWith((ref) async => agentPresets),
       permissionStateProvider.overrideWith((ref, sessionId) async => null),
     ],
     sessionUsageProvider.overrideWith2((id) => FakeUsage(id, usage[id] ?? SessionUsage.empty)),
